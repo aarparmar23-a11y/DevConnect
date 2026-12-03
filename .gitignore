@@ -39,6 +39,8 @@ frontend/dist/
 build/
 *.tsbuildinfo
 .vercel/
+.vite/
+frontend/.vite/
 
 # Logs & OS / IDE
 *.log
