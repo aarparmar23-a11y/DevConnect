@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Surface tokens (light / dark) */
+    --bg-canvas: light-dark(#f8fafc, #0d0f12);
+    --bg-surface: light-dark(#ffffff, #13161b);
+    --bg-elevated: light-dark(#f1f5f9, #191d24);
+    --bg-hover: light-dark(#e2e8f0, #20252e);
+    --bg-active: light-dark(#e0e7ff, #252b38);
+
+    /* Borders */
+    --border-subtle: light-dark(#e2e8f0, #232832);
+    --border-strong: light-dark(#cbd5e1, #323947);
+
+    /* Text */
+    --text-primary: light-dark(#0f172a, #f1f5f9);
+    --text-secondary: light-dark(#475569, #94a3b8);
+    --text-muted: light-dark(#64748b, #6b7280);
+
+    /* Brand & restrained accents */
+    --accent: light-dark(#4f46e5, #6366f1);
+    --accent-hover: light-dark(#4338ca, #818cf8);
+    --accent-soft: light-dark(rgba(79, 70, 229, 0.1), rgba(99, 102, 241, 0.14));
+    --accent-text: #ffffff;
+
+    --success: light-dark(#059669, #10b981);
+    --warning: light-dark(#d97706, #f59e0b);
+    --danger: light-dark(#dc2626, #ef4444);
+
+    /* Scrollbar */
+    --color-scrollbar-track: light-dark(#f1f5f9, #13161b);
+    --color-scrollbar-thumb: light-dark(#94a3b8, #3a4252);
+
+    color-scheme: light dark;
+    accent-color: var(--accent);
+    scrollbar-color: var(--color-scrollbar-thumb) var(--color-scrollbar-track);
+  }
+
+  :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+    color-scheme: dark;
+  }
+
+  :root:has(> head > meta[name="color-scheme"][content="light"]) {
+    color-scheme: light;
+  }
+
+  /* Fallback for browsers without light-dark() */
+  @supports not (color: light-dark(white, black)) {
+    :root {
+      --bg-canvas: #0d0f12;
+      --bg-surface: #13161b;
+      --bg-elevated: #191d24;
+      --bg-hover: #20252e;
+      --bg-active: #252b38;
+      --border-subtle: #232832;
+      --border-strong: #323947;
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted: #6b7280;
+      --accent: #6366f1;
+      --accent-hover: #818cf8;
+      --accent-soft: rgba(99, 102, 241, 0.14);
+    }
+  }
+
+  html, body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    margin: 0;
+    padding: 0;
+  }
+
+  code, pre, kbd {
+    font-family: var(--font-mono);
+  }
+
+  :where(a:any-link, button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+}
+
+.surface-canvas { background-color: var(--bg-canvas); }
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+.surface-elevated {
+  background-color: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+.border-subtle { border-color: var(--border-subtle); }
+.border-strong { border-color: var(--border-strong); }
+.text-primary { color: var(--text-primary); }
+.text-secondary { color: var(--text-secondary); }
+.text-muted { color: var(--text-muted); }
+
+.scroll-region {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Native dialog styling */
+dialog.devspace-dialog {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 0;
+  max-width: min(92vw, 560px);
+  width: 100%;
+  margin: auto;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+dialog.devspace-dialog.wide {
+  max-width: min(94vw, 820px);
+}
+dialog.devspace-dialog::backdrop {
+  background: rgba(5, 7, 10, 0.68);
+  backdrop-filter: blur(4px);
+}

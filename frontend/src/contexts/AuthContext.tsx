@@ -1,0 +1,102 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  apiFetch,
+  clearStoredTokens,
+  getStoredAccessToken,
+  getStoredRefreshToken,
+  setStoredTokens,
+} from '../api/client';
+import { TokenPair, UserProfile } from '../types';
+
+interface AuthContextValue {
+  user: UserProfile | null;
+  loading: boolean;
+  login: (email: string, password: string) => Promise<UserProfile>;
+  register: (data: { email: string; username: string; full_name: string; password: string }) => Promise<UserProfile>;
+  logout: () => Promise<void>;
+  refreshUser: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const refreshUser = useCallback(async () => {
+    const token = getStoredAccessToken();
+    if (!token) {
+      setUser(null);
+      setLoading(false);
+      return;
+    }
+    try {
+      const me = await apiFetch<UserProfile>('/auth/me');
+      setUser(me);
+    } catch {
+      clearStoredTokens();
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshUser();
+  }, [refreshUser]);
+
+  const login = async (email: string, password: string) => {
+    const data = await apiFetch<TokenPair>('/auth/login', {
+      method: 'POST',
+      skipAuth: true,
+      body: JSON.stringify({ email, password }),
+    });
+    setStoredTokens(data.access_token, data.refresh_token);
+    setUser(data.user);
+    return data.user;
+  };
+
+  const register = async (payload: {
+    email: string;
+    username: string;
+    full_name: string;
+    password: string;
+  }) => {
+    const data = await apiFetch<TokenPair>('/auth/register', {
+      method: 'POST',
+      skipAuth: true,
+      body: JSON.stringify(payload),
+    });
+    setStoredTokens(data.access_token, data.refresh_token);
+    setUser(data.user);
+    return data.user;
+  };
+
+  const logout = async () => {
+    const refresh = getStoredRefreshToken();
+    if (refresh) {
+      try {
+        await apiFetch('/auth/logout', {
+          method: 'POST',
+          body: JSON.stringify({ refresh_token: refresh }),
+        });
+      } catch {
+        // ignore network errors on logout
+      }
+    }
+    clearStoredTokens();
+    setUser(null);
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
+}
