@@ -21,8 +21,11 @@ engine_kwargs = {
     "future": True,
 }
 if not is_sqlite:
-    # Recycle pooled Postgres connections cleanly for Render/Supabase managed Postgres
+    # Explicit connection pooling tuned for Render <-> Supabase PostgreSQL
+    engine_kwargs["pool_size"] = 10
+    engine_kwargs["max_overflow"] = 20
     engine_kwargs["pool_recycle"] = 300
+    engine_kwargs["pool_timeout"] = 15
 
 engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
 

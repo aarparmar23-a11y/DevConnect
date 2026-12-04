@@ -85,10 +85,10 @@ async function tryRefreshToken(): Promise<string | null> {
   return refreshPromise;
 }
 
-export async function apiFetch<T>(
+export async function apiFetchWithMeta<T>(
   path: string,
   options: RequestInit & { skipAuth?: boolean } = {}
-): Promise<T> {
+): Promise<{ data: T; headers: Headers }> {
   const { skipAuth, headers: customHeaders, ...rest } = options;
   const headers = new Headers(customHeaders);
 
@@ -129,10 +129,18 @@ export async function apiFetch<T>(
   }
 
   if (resp.status === 204) {
-    return undefined as T;
+    return { data: undefined as T, headers: resp.headers };
   }
 
-  return resp.json() as Promise<T>;
+  return { data: (await resp.json()) as T, headers: resp.headers };
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit & { skipAuth?: boolean } = {}
+): Promise<T> {
+  const { data } = await apiFetchWithMeta<T>(path, options);
+  return data;
 }
 
 export function getFileDownloadUrl(fileId: string, inline = false): string {

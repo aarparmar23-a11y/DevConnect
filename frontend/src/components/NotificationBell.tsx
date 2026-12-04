@@ -6,7 +6,7 @@ import { useWS } from '../contexts/WebSocketContext';
 
 export function NotificationBell() {
   const [unread, setUnread] = useState(0);
-  const { subscribe } = useWS();
+  const { connected, subscribe } = useWS();
 
   const loadCount = () => {
     apiFetch<{ count: number }>('/notifications/unread-count')
@@ -16,15 +16,19 @@ export function NotificationBell() {
 
   useEffect(() => {
     loadCount();
-    const timer = window.setInterval(loadCount, 30000);
     const unsub = subscribe((ev) => {
       if (ev.type === 'notification:new') loadCount();
     });
+    // Only poll as a fallback when WebSocket is disconnected
+    let timer: number | undefined;
+    if (!connected) {
+      timer = window.setInterval(loadCount, 60000);
+    }
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       unsub();
     };
-  }, [subscribe]);
+  }, [connected, subscribe]);
 
   return (
     <Link

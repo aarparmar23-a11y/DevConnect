@@ -297,3 +297,66 @@ def test_production_readiness_configs(client: TestClient):
     finally:
         os.environ.pop("GITHUB_TOKEN_ENCRYPTION_KEY", None)
         get_settings.cache_clear()
+
+
+def test_chat_pagination_and_realtime_ws_broadcast(client: TestClient):
+    headers, auth_data = _register_and_headers(
+        client, "chatperf@example.com", "chatperf", "Chat Perf"
+    )
+    ws_id = client.get("/api/v1/workspaces", headers=headers).json()[0]["id"]
+    proj_id = client.post(
+        f"/api/v1/workspaces/{ws_id}/projects",
+        headers=headers,
+        json={"name": "Chat Perf Project", "key": "PERF"},
+    ).json()["id"]
+    ch_id = client.get(f"/api/v1/projects/{proj_id}/channels", headers=headers).json()[0]["id"]
+
+    # Create 5 messages
+    created_ids = []
+    for i in range(5):
+        r = client.post(
+            f"/api/v1/channels/{ch_id}/messages",
+            headers=headers,
+            json={"content": f"Message {i}"},
+        )
+        assert r.status_code == 201
+        assert "X-Process-Time-Ms" in r.headers
+        created_ids.append(r.json()["id"])
+
+    # Page 1: limit=3 returns latest 3 messages and X-Has-More=true
+    p1 = client.get(f"/api/v1/channels/{ch_id}/messages?limit=3", headers=headers)
+    assert p1.status_code == 200
+    assert p1.headers.get("X-Has-More") == "true"
+    p1_msgs = p1.json()
+    assert [m["content"] for m in p1_msgs] == ["Message 2", "Message 3", "Message 4"]
+
+    # Page 2: before_id returns remaining 2 older messages and X-Has-More=false
+    p2 = client.get(
+        f"/api/v1/channels/{ch_id}/messages?limit=3&before_id={p1_msgs[0]['id']}",
+        headers=headers,
+    )
+    assert p2.status_code == 200
+    assert p2.headers.get("X-Has-More") == "false"
+    assert [m["content"] for m in p2.json()] == ["Message 0", "Message 1"]
+
+    # Verify HTTP POST broadcasts real-time message:new over WebSocket
+    with client.websocket_connect(f"/ws?token={auth_data['access_token']}") as ws_conn:
+        ws_conn.send_json({"type": "room:join", "room": f"channel:{ch_id}"})
+        ws_conn.send_json({"type": "ping"})
+        for _ in range(5):
+            if ws_conn.receive_json()["type"] == "pong":
+                break
+        post_resp = client.post(
+            f"/api/v1/channels/{ch_id}/messages",
+            headers=headers,
+            json={"content": "Realtime broadcast check"},
+        )
+        assert post_resp.status_code == 201
+        received = None
+        for _ in range(5):
+            pkt = ws_conn.receive_json()
+            if pkt.get("type") == "message:new":
+                received = pkt
+                break
+        assert received is not None
+        assert received["message"]["content"] == "Realtime broadcast check"

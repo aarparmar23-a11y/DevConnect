@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDMixin, utcnow
@@ -56,6 +56,10 @@ class DMReadState(Base, UUIDMixin):
 
 class Message(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "messages"
+    __table_args__ = (
+        Index("ix_messages_channel_created", "channel_id", "created_at"),
+        Index("ix_messages_dm_created", "dm_thread_id", "created_at"),
+    )
 
     workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     channel_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("channels.id", ondelete="CASCADE"), nullable=True, index=True)

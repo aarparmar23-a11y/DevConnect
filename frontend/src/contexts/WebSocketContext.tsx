@@ -19,6 +19,8 @@ interface WebSocketContextValue {
   connected: boolean;
   onlineUserIds: Set<string>;
   sendEvent: (payload: Record<string, unknown>) => void;
+  joinRoom: (room: string) => void;
+  leaveRoom: (room: string) => void;
   subscribe: (fn: Listener) => () => void;
 }
 
@@ -31,6 +33,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(new Set());
   const wsRef = useRef<WebSocket | null>(null);
   const listenersRef = useRef<Set<Listener>>(new Set());
+  const joinedRoomsRef = useRef<Set<string>>(new Set());
 
   const subscribe = useCallback((fn: Listener) => {
     listenersRef.current.add(fn);
@@ -42,6 +45,20 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   const sendEvent = useCallback((payload: Record<string, unknown>) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  const joinRoom = useCallback((room: string) => {
+    joinedRoomsRef.current.add(room);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'room:join', room }));
+    }
+  }, []);
+
+  const leaveRoom = useCallback((room: string) => {
+    joinedRoomsRef.current.delete(room);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'room:leave', room }));
     }
   }, []);
 
@@ -79,6 +96,10 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       ws.onopen = () => {
         retryMs = 1000;
         setConnected(true);
+        // Re-join any active rooms immediately upon initial connect or reconnect
+        joinedRoomsRef.current.forEach((room) => {
+          ws.send(JSON.stringify({ type: 'room:join', room }));
+        });
         heartbeat = window.setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'ping' }));
@@ -124,7 +145,9 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id]);
 
   return (
-    <WebSocketContext.Provider value={{ connected, onlineUserIds, sendEvent, subscribe }}>
+    <WebSocketContext.Provider
+      value={{ connected, onlineUserIds, sendEvent, joinRoom, leaveRoom, subscribe }}
+    >
       {children}
     </WebSocketContext.Provider>
   );
