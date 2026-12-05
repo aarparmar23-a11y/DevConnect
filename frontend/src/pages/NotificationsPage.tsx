@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Check, CheckCheck } from 'lucide-react';
+import { Bell, BellRing, Check, CheckCheck } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { useWS } from '../contexts/WebSocketContext';
 import { NotificationItem } from '../types';
 import { Badge, Button, EmptyState, SkeletonList } from '../components/ui/Primitives';
 
@@ -10,10 +11,16 @@ export function NotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>([]);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [pushPerm, setPushPerm] = useState<NotificationPermission>(
+    typeof window !== 'undefined' && 'Notification' in window
+      ? window.Notification.permission
+      : 'denied'
+  );
   const { pushToast } = useToast();
+  const { subscribe } = useWS();
   const navigate = useNavigate();
 
-  const load = async () => {
+  const load = useCallback(async () => {
     setLoading(true);
     try {
       const list = await apiFetch<NotificationItem[]>(
@@ -25,11 +32,17 @@ export function NotificationsPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [unreadOnly, pushToast]);
 
   useEffect(() => {
     load();
-  }, [unreadOnly]);
+    const unsub = subscribe((ev) => {
+      if (ev.type === 'notification:new') {
+        load();
+      }
+    });
+    return unsub;
+  }, [load, subscribe]);
 
   const markRead = async (id: string, link?: string | null) => {
     await apiFetch(`/notifications/${id}/read`, { method: 'POST' });
@@ -43,17 +56,78 @@ export function NotificationsPage() {
     pushToast('All notifications marked as read', 'success');
   };
 
+  const enableBrowserPush = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      pushToast('Desktop notifications are not supported in this browser', 'error');
+      return;
+    }
+    const perm = await window.Notification.requestPermission();
+    setPushPerm(perm);
+    if (perm === 'granted') {
+      pushToast('Desktop push notifications enabled', 'success');
+    } else {
+      pushToast('Desktop notification permission was not granted', 'info');
+    }
+  };
+
+  const unreadItems = items.filter((i) => !i.is_read);
+  const readItems = items.filter((i) => i.is_read);
+
+  const renderItem = (n: NotificationItem) => (
+    <div
+      key={n.id}
+      className={`p-4 flex items-start justify-between gap-4 transition-colors ${
+        n.is_read ? 'opacity-75' : 'bg-[var(--accent-soft)]/30'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={() => markRead(n.id, n.link)}
+        className="text-left flex-1 min-w-0 cursor-pointer"
+      >
+        <div className="flex flex-wrap items-center gap-2 mb-1">
+          {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
+          <span className="text-sm font-semibold text-primary">{n.title}</span>
+          <Badge className="capitalize">{n.type.replace('_', ' ')}</Badge>
+        </div>
+        <p className="text-xs text-secondary leading-relaxed">{n.body}</p>
+        <span className="text-[10px] font-mono text-muted mt-1 block tabular-nums">
+          {new Date(n.created_at).toLocaleString()}
+        </span>
+      </button>
+
+      {!n.is_read && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => markRead(n.id)}
+          title="Mark as read"
+          aria-label="Mark notification as read"
+        >
+          <Check className="w-4 h-4" />
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <div className="p-5 md:p-7 max-w-4xl mx-auto space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">Notifications Centre</h1>
+          <div className="kicker mb-1">Inbox</div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">Notifications</h1>
           <p className="text-xs text-secondary mt-0.5">
-            Stay up to date on replies, invitations, task assignments, file shares, and GitHub events.
+            Real-time updates on mentions, replies, invitations, task changes, and file uploads.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {pushPerm === 'default' && (
+            <Button variant="secondary" size="sm" onClick={enableBrowserPush}>
+              <BellRing className="w-4 h-4" />
+              Enable Desktop Push
+            </Button>
+          )}
           <Button
             variant={unreadOnly ? 'primary' : 'secondary'}
             size="sm"
@@ -77,46 +151,27 @@ export function NotificationsPage() {
           description={
             unreadOnly
               ? 'You have no unread notifications.'
-              : 'Notifications for messages, tasks, files, and invitations will appear here.'
+              : 'Notifications for messages, mentions, tasks, files, and invitations will appear here.'
           }
         />
       ) : (
-        <div className="surface-card rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
-          {items.map((n) => (
-            <div
-              key={n.id}
-              className={`p-4 flex items-start justify-between gap-4 transition-colors ${
-                n.is_read ? 'opacity-75' : 'bg-[var(--accent-soft)]/30'
-              }`}
-            >
-              <button
-                type="button"
-                onClick={() => markRead(n.id, n.link)}
-                className="text-left flex-1 min-w-0 cursor-pointer"
-              >
-                <div className="flex items-center gap-2 mb-1">
-                  {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
-                  <span className="text-sm font-semibold text-primary">{n.title}</span>
-                  <Badge className="capitalize">{n.type.replace('_', ' ')}</Badge>
-                </div>
-                <p className="text-xs text-secondary leading-relaxed">{n.body}</p>
-                <span className="text-[11px] text-muted mt-1 block">
-                  {new Date(n.created_at).toLocaleString()}
-                </span>
-              </button>
-
-              {!n.is_read && (
-                <button
-                  type="button"
-                  onClick={() => markRead(n.id)}
-                  aria-label="Mark as read"
-                  className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-secondary hover:text-primary cursor-pointer"
-                >
-                  <Check className="w-4 h-4" />
-                </button>
-              )}
-            </div>
-          ))}
+        <div className="space-y-5">
+          {unreadItems.length > 0 && (
+            <section className="space-y-2">
+              <h2 className="kicker">Unread ({unreadItems.length})</h2>
+              <div className="surface-card rounded-[3px] overflow-hidden divide-y divide-[var(--border-subtle)]">
+                {unreadItems.map(renderItem)}
+              </div>
+            </section>
+          )}
+          {!unreadOnly && readItems.length > 0 && (
+            <section className="space-y-2">
+              <h2 className="kicker">Earlier ({readItems.length})</h2>
+              <div className="surface-card rounded-[3px] overflow-hidden divide-y divide-[var(--border-subtle)]">
+                {readItems.map(renderItem)}
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>

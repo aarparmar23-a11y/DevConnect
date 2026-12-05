@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDMixin, utcnow
@@ -30,10 +30,12 @@ class Task(Base, UUIDMixin, TimestampMixin):
 
 class TaskLabel(Base, UUIDMixin):
     __tablename__ = "task_labels"
+    __table_args__ = (UniqueConstraint("project_id", "name", name="uq_project_label_name"),)
 
     project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(40), nullable=False)
-    color: Mapped[str] = mapped_column(String(32), default="#6366f1", nullable=False)
+    color: Mapped[str] = mapped_column(String(32), default="#7c3aed", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 class TaskComment(Base, UUIDMixin, TimestampMixin):

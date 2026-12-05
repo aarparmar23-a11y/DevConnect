@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, KeyRound, Layers, Sparkles } from 'lucide-react';
+import { ArrowLeft, KeyRound, Terminal } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { apiFetch } from '../api/client';
@@ -91,33 +91,38 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
 
   return (
     <div className="min-h-[100dvh] surface-canvas flex flex-col justify-center items-center p-5">
-      <div className="w-full max-w-md space-y-5">
+      <div className="w-full max-w-md space-y-4">
         <div className="flex items-center justify-between">
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 text-xs text-secondary hover:text-primary"
+            className="inline-flex items-center gap-1.5 text-xs font-mono text-secondary hover:text-primary"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Back to home
+            Index
           </Link>
           <div className="flex items-center gap-2 font-semibold text-sm">
-            <span className="w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center">
-              <Layers className="w-3.5 h-3.5" />
+            <span className="w-5 h-5 rounded-[2px] bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center font-mono text-[10px]">
+              D
             </span>
             DevSpace
           </div>
         </div>
 
-        <div className="surface-card rounded-2xl p-6 shadow-xl space-y-5">
-          <div>
-            <h1 className="text-xl font-bold text-primary">
+        <div className="surface-card rounded-[4px] p-6 space-y-5">
+          <div className="border-b border-[var(--border-subtle)] pb-4">
+            <div className="kicker mb-1.5">
+              {mode === 'login' && 'Authentication'}
+              {mode === 'register' && 'Provision Account'}
+              {mode === 'reset' && 'Credential Recovery'}
+            </div>
+            <h1 className="font-display text-2xl font-normal text-primary tracking-tight">
               {mode === 'login' && 'Sign in to DevSpace'}
-              {mode === 'register' && 'Create your developer account'}
-              {mode === 'reset' && 'Reset your password'}
+              {mode === 'register' && 'Create developer account'}
+              {mode === 'reset' && 'Reset password'}
             </h1>
             <p className="text-xs text-secondary mt-1">
-              {mode === 'login' && 'Access your workspaces, channels, Drive files, and Kanban boards.'}
-              {mode === 'register' && 'Start collaborating with your engineering team in seconds.'}
+              {mode === 'login' && 'Access workspaces, channels, Drive files, and Kanban boards.'}
+              {mode === 'register' && 'Provision your account to join or create a workspace.'}
               {mode === 'reset' &&
                 (resetStep === 'request'
                   ? 'Enter your email to generate a password reset token.'
@@ -128,7 +133,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
           {error && (
             <div
               role="alert"
-              className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400"
+              className="p-3 rounded-[3px] border border-[var(--danger)] text-xs text-[var(--danger)] bg-[var(--bg-canvas)]"
             >
               {error}
             </div>
@@ -183,7 +188,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
             {mode === 'reset' && resetStep === 'confirm' && (
               <>
                 {devResetHint && (
-                  <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] border border-indigo-500/25 text-xs text-primary">
+                  <div className="p-2.5 rounded-[3px] bg-[var(--accent-soft)] border border-[var(--accent-border)] text-xs text-primary">
                     <div className="font-semibold flex items-center gap-1.5 mb-0.5">
                       <KeyRound className="w-3.5 h-3.5 text-[var(--accent)]" />
                       Development Reset Token Generated
@@ -216,23 +221,23 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
           </form>
 
           {mode === 'login' && (
-            <div className="pt-2 border-t border-[var(--border-subtle)] space-y-2.5">
+            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2">
               <Button
                 variant="secondary"
                 className="w-full"
                 onClick={handleDemoLogin}
                 disabled={loading}
               >
-                <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
-                Sign in with Demo Account (alex@devspace.dev)
+                <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Sign in with Demo Account
               </Button>
-              <p className="text-[11px] text-muted text-center">
-                Demo credentials: <code>alex@devspace.dev</code> / <code>DevSpace123!</code>
+              <p className="text-[11px] font-mono text-muted text-center">
+                alex@devspace.dev / DevSpace123!
               </p>
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-secondary pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-secondary pt-2 border-t border-[var(--border-subtle)]">
             {mode !== 'login' ? (
               <button
                 type="button"
@@ -262,7 +267,6 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
                 type="button"
                 onClick={() => {
                   setMode('reset');
-                  setResetStep('request');
                   setError(null);
                 }}
                 className="hover:text-primary cursor-pointer"

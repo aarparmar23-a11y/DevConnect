@@ -21,6 +21,7 @@ class Project(Base, UUIDMixin, TimestampMixin):
 
     workspace = relationship("Workspace", back_populates="projects")
     members = relationship("ProjectMember", back_populates="project", cascade="all, delete-orphan")
+    roles = relationship("ProjectRole", cascade="all, delete-orphan")
     channels = relationship("Channel", back_populates="project", cascade="all, delete-orphan")
     tasks = relationship("Task", back_populates="project", cascade="all, delete-orphan")
     linked_repositories = relationship("LinkedRepository", back_populates="project", cascade="all, delete-orphan")
@@ -32,11 +33,13 @@ class ProjectMember(Base, UUIDMixin):
 
     project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    role: Mapped[str] = mapped_column(String(20), default="member", nullable=False)  # lead | member | viewer
+    role: Mapped[str] = mapped_column(String(64), default="member", nullable=False)  # legacy slug/name
+    role_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("project_roles.id", ondelete="SET NULL"), nullable=True, index=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     project = relationship("Project", back_populates="members")
     user = relationship("User")
+    project_role = relationship("ProjectRole")
 
 
 class ActivityLog(Base, UUIDMixin):

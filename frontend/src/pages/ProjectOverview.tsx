@@ -1,21 +1,39 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
+  Check,
+  Copy,
+  Edit3,
   FolderOpen,
   GitBranch,
   Hash,
   KanbanSquare,
+  Plus,
   Settings,
+  Shield,
   Sparkles,
+  Tag,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
+import { useWS } from '../contexts/WebSocketContext';
 import { useToast } from '../contexts/ToastContext';
-import { AIStatus, ActivityLog, Project, ProjectMember } from '../types';
+import {
+  AIStatus,
+  ActivityLog,
+  Project,
+  ProjectInvitation,
+  ProjectMember,
+  ProjectRole,
+  TaskLabel,
+  UserSearchResult,
+} from '../types';
 import {
   Avatar,
   Badge,
@@ -26,54 +44,230 @@ import {
   Textarea,
 } from '../components/ui/Primitives';
 
+const PRESET_COLORS = [
+  '#7c3aed',
+  '#6366f1',
+  '#3b82f6',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#ec4899',
+  '#64748b',
+];
+
+const PERMISSION_GROUPS: {
+  title: string;
+  items: { key: string; label: string }[];
+}[] = [
+  {
+    title: 'Project & Tasks',
+    items: [
+      { key: 'view_project', label: 'View Project' },
+      { key: 'view_tasks', label: 'View Tasks' },
+      { key: 'create_tasks', label: 'Create Tasks' },
+      { key: 'edit_own_tasks', label: 'Edit Own Tasks' },
+      { key: 'edit_all_tasks', label: 'Edit All Tasks' },
+      { key: 'delete_tasks', label: 'Delete Tasks' },
+      { key: 'change_task_status', label: 'Change Task Status' },
+      { key: 'assign_tasks', label: 'Assign Tasks' },
+      { key: 'comment_on_tasks', label: 'Comment on Tasks' },
+      { key: 'manage_labels', label: 'Manage Labels' },
+    ],
+  },
+  {
+    title: 'Files & Storage',
+    items: [
+      { key: 'view_files', label: 'View Files' },
+      { key: 'upload_files', label: 'Upload & Rename Files' },
+      { key: 'download_files', label: 'Download Files' },
+      { key: 'delete_files', label: 'Delete Files & Folders' },
+    ],
+  },
+  {
+    title: 'Communication',
+    items: [
+      { key: 'send_messages', label: 'Send Chat Messages' },
+      { key: 'edit_own_messages', label: 'Edit Own Messages' },
+      { key: 'delete_messages', label: 'Moderate / Delete Messages' },
+    ],
+  },
+  {
+    title: 'Team & Governance',
+    items: [
+      { key: 'invite_members', label: 'Invite Members' },
+      { key: 'remove_members', label: 'Remove Members' },
+      { key: 'manage_roles', label: 'Manage Roles & Permissions' },
+      { key: 'manage_project_settings', label: 'Manage Project Settings' },
+    ],
+  },
+];
+
 export function ProjectOverview() {
   const { projectId } = useParams<{ projectId: string }>();
-  const { members: wsMembers, activeWorkspace, refreshProjects } = useWorkspace();
+  const { user } = useAuth();
+  const { activeWorkspace, refreshProjects } = useWorkspace();
+  const { joinRoom, leaveRoom, subscribe, getUserPresence } = useWS();
   const { pushToast } = useToast();
   const navigate = useNavigate();
 
   const [project, setProject] = useState<Project | null>(null);
   const [projMembers, setProjMembers] = useState<ProjectMember[]>([]);
+  const [roles, setRoles] = useState<ProjectRole[]>([]);
+  const [labels, setLabels] = useState<TaskLabel[]>([]);
+  const [invitations, setInvitations] = useState<ProjectInvitation[]>([]);
   const [activity, setActivity] = useState<ActivityLog[]>([]);
   const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // Settings & Governance Modal
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'labels' | 'roles'>('general');
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [editReadme, setEditReadme] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const [addMemberUserId, setAddMemberUserId] = useState('');
-  const [addMemberRole, setAddMemberRole] = useState<'member' | 'lead' | 'viewer'>('member');
+  // Labels state
+  const [newLabelName, setNewLabelName] = useState('');
+  const [newLabelColor, setNewLabelColor] = useState('#7c3aed');
+  const [editingLabel, setEditingLabel] = useState<TaskLabel | null>(null);
+  const [editLabelName, setEditLabelName] = useState('');
+  const [editLabelColor, setEditLabelColor] = useState('#7c3aed');
 
-  const loadData = async () => {
-    if (!projectId) return;
-    setLoading(true);
-    try {
-      const [p, pm, act, ai] = await Promise.all([
-        apiFetch<Project>(`/projects/${projectId}`),
-        apiFetch<ProjectMember[]>(`/projects/${projectId}/members`),
-        apiFetch<ActivityLog[]>(`/projects/${projectId}/activity`),
-        apiFetch<AIStatus>('/ai/status').catch(() => null),
-      ]);
-      setProject(p);
-      setProjMembers(pm);
-      setActivity(act);
-      setAiStatus(ai);
-      setEditName(p.name);
-      setEditDesc(p.description || '');
-      setEditReadme(p.readme || '');
-    } catch (err: any) {
-      pushToast(err.message || 'Failed to load project', 'error');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Roles state
+  const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+  const [roleNameDraft, setRoleNameDraft] = useState('');
+  const [roleColorDraft, setRoleColorDraft] = useState('#7c3aed');
+  const [rolePermsDraft, setRolePermsDraft] = useState<Record<string, boolean>>({});
+  const [newRoleName, setNewRoleName] = useState('');
+  const [newRoleColor, setNewRoleColor] = useState('#10b981');
+  const [creatingRole, setCreatingRole] = useState(false);
+  const [savingRole, setSavingRole] = useState(false);
+
+  // Invite Modal state
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [inviteInput, setInviteInput] = useState('');
+  const [searchResults, setSearchResults] = useState<UserSearchResult[]>([]);
+  const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(null);
+  const [inviteRoleId, setInviteRoleId] = useState<string>('');
+  const [inviting, setInviting] = useState(false);
+
+  const perms = new Set(project?.current_user_permissions || []);
+  const canEditSettings = perms.has('manage_project_settings');
+  const canManageLabels = perms.has('manage_labels');
+  const canManageRoles = perms.has('manage_roles');
+  const canInviteMembers = perms.has('invite_members');
+  const canRemoveMembers = perms.has('remove_members');
+  const isOwnerRole = project?.current_user_role_name?.toLowerCase() === 'owner';
+
+  const loadData = useCallback(
+    async (quiet = false) => {
+      if (!projectId) return;
+      if (!quiet) setLoading(true);
+      try {
+        const [p, pm, rList, lList, act, ai] = await Promise.all([
+          apiFetch<Project>(`/projects/${projectId}`),
+          apiFetch<ProjectMember[]>(`/projects/${projectId}/members`),
+          apiFetch<ProjectRole[]>(`/projects/${projectId}/roles`),
+          apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`),
+          apiFetch<ActivityLog[]>(`/projects/${projectId}/activity`),
+          apiFetch<AIStatus>('/ai/status').catch(() => null),
+        ]);
+        setProject(p);
+        setProjMembers(pm);
+        setRoles(rList);
+        setLabels(lList);
+        setActivity(act);
+        setAiStatus(ai);
+        setEditName(p.name);
+        setEditDesc(p.description || '');
+        setEditReadme(p.readme || '');
+
+        if (!inviteRoleId && rList.length > 0) {
+          const defRole = rList.find((r) => r.slug === 'developer') || rList.find((r) => r.slug === 'member') || rList[0];
+          setInviteRoleId(defRole.id);
+        }
+        if (rList.length > 0 && !selectedRoleId) {
+          const initial = rList[0];
+          setSelectedRoleId(initial.id);
+          setRoleNameDraft(initial.name);
+          setRoleColorDraft(initial.color);
+          setRolePermsDraft(initial.permissions);
+        }
+
+        if (p.current_user_permissions?.includes('invite_members')) {
+          apiFetch<ProjectInvitation[]>(`/projects/${projectId}/invitations`)
+            .then(setInvitations)
+            .catch(() => {});
+        }
+      } catch (err: any) {
+        if (!quiet) pushToast(err.message || 'Failed to load project', 'error');
+      } finally {
+        if (!quiet) setLoading(false);
+      }
+    },
+    [projectId, pushToast]
+  );
 
   useEffect(() => {
     loadData();
-  }, [projectId]);
+  }, [loadData]);
+
+  // Real-time project sync
+  useEffect(() => {
+    if (!projectId) return;
+    const room = `project:${projectId}`;
+    joinRoom(room);
+    const unsub = subscribe((ev) => {
+      if (ev.room && ev.room !== room) return;
+      if (
+        ev.type === 'project:updated' ||
+        ev.type === 'member:added' ||
+        ev.type === 'member:updated' ||
+        ev.type === 'member:removed' ||
+        ev.type === 'role:updated' ||
+        ev.type === 'label:created' ||
+        ev.type === 'label:updated' ||
+        ev.type === 'label:deleted' ||
+        ev.type === 'task:created' ||
+        ev.type === 'task:updated' ||
+        ev.type === 'task:deleted' ||
+        ev.type === 'file:created' ||
+        ev.type === 'file:deleted'
+      ) {
+        loadData(true);
+      }
+    });
+    return () => {
+      unsub();
+      leaveRoom(room);
+    };
+  }, [projectId, joinRoom, leaveRoom, subscribe, loadData]);
+
+  // Debounced user search for project invitation autocomplete
+  useEffect(() => {
+    if (!inviteOpen || !projectId || !canInviteMembers) return;
+    const term = inviteInput.trim();
+    if (!term || (selectedUser && `@${selectedUser.username}` === term)) {
+      setSearchResults([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      apiFetch<UserSearchResult[]>(
+        `/projects/${projectId}/invitations/search-users?q=${encodeURIComponent(term)}`
+      )
+        .then(setSearchResults)
+        .catch(() => setSearchResults([]));
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [inviteInput, inviteOpen, projectId, canInviteMembers, selectedUser]);
+
+  const selectRole = (role: ProjectRole) => {
+    setSelectedRoleId(role.id);
+    setRoleNameDraft(role.name);
+    setRoleColorDraft(role.color);
+    setRolePermsDraft({ ...role.permissions });
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,19 +293,180 @@ export function ProjectOverview() {
     }
   };
 
-  const handleAddMember = async (e: React.FormEvent) => {
+  // --- Labels handlers ---
+  const handleCreateLabel = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!project || !addMemberUserId) return;
+    if (!projectId || !newLabelName.trim()) return;
     try {
-      await apiFetch(`/projects/${project.id}/members`, {
+      const created = await apiFetch<TaskLabel>(`/projects/${projectId}/labels`, {
         method: 'POST',
-        body: JSON.stringify({ user_id: addMemberUserId, role: addMemberRole }),
+        body: JSON.stringify({ name: newLabelName.trim(), color: newLabelColor }),
       });
-      setAddMemberUserId('');
-      await loadData();
-      pushToast('Project member updated', 'success');
+      setLabels((prev) =>
+        prev.some((l) => l.id === created.id) ? prev : [...prev, created]
+      );
+      setNewLabelName('');
+      pushToast(`Label '${created.name}' created`, 'success');
     } catch (err: any) {
-      pushToast(err.message || 'Failed to add member', 'error');
+      pushToast(err.message || 'Failed to create label', 'error');
+    }
+  };
+
+  const handleSaveLabelEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingLabel) return;
+    try {
+      const updated = await apiFetch<TaskLabel>(`/labels/${editingLabel.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: editLabelName.trim(), color: editLabelColor }),
+      });
+      setLabels((prev) => prev.map((l) => (l.id === updated.id ? updated : l)));
+      setEditingLabel(null);
+      pushToast('Label updated across project', 'success');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to update label', 'error');
+    }
+  };
+
+  const handleDeleteLabel = async (lb: TaskLabel) => {
+    if (!window.confirm(`Delete label "${lb.name}"? It will be removed from all tasks.`)) return;
+    try {
+      await apiFetch(`/labels/${lb.id}`, { method: 'DELETE' });
+      setLabels((prev) => prev.filter((l) => l.id !== lb.id));
+      pushToast(`Label '${lb.name}' deleted`, 'info');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to delete label', 'error');
+    }
+  };
+
+  // --- Roles handlers ---
+  const handleCreateCustomRole = async (copyFromId?: string) => {
+    if (!projectId) return;
+    const targetName = copyFromId
+      ? `${roles.find((r) => r.id === copyFromId)?.name || 'Role'} Copy`
+      : newRoleName.trim();
+    if (!targetName) return;
+    setCreatingRole(true);
+    try {
+      const created = await apiFetch<ProjectRole>(`/projects/${projectId}/roles`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: targetName,
+          color: newRoleColor,
+          copy_from_role_id: copyFromId || null,
+        }),
+      });
+      setRoles((prev) => [...prev, created]);
+      setNewRoleName('');
+      selectRole(created);
+      pushToast(`Created role '${created.name}'`, 'success');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to create role', 'error');
+    } finally {
+      setCreatingRole(false);
+    }
+  };
+
+  const handleSaveRole = async () => {
+    if (!projectId || !selectedRoleId) return;
+    setSavingRole(true);
+    try {
+      const updated = await apiFetch<ProjectRole>(
+        `/projects/${projectId}/roles/${selectedRoleId}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: roleNameDraft.trim(),
+            color: roleColorDraft,
+            permissions: rolePermsDraft,
+          }),
+        }
+      );
+      setRoles((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+      selectRole(updated);
+      pushToast(`Saved role '${updated.name}'`, 'success');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to update role', 'error');
+    } finally {
+      setSavingRole(false);
+    }
+  };
+
+  const handleDeleteRole = async (role: ProjectRole) => {
+    if (!projectId || !window.confirm(`Delete custom role "${role.name}"? Members will be reassigned to Member.`)) return;
+    try {
+      await apiFetch(`/projects/${projectId}/roles/${role.id}`, { method: 'DELETE' });
+      const remaining = roles.filter((r) => r.id !== role.id);
+      setRoles(remaining);
+      if (remaining[0]) selectRole(remaining[0]);
+      loadData(true);
+      pushToast(`Deleted role '${role.name}'`, 'info');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to delete role', 'error');
+    }
+  };
+
+  const handleChangeMemberRole = async (targetUserId: string, roleId: string) => {
+    if (!projectId) return;
+    try {
+      const updated = await apiFetch<ProjectMember>(
+        `/projects/${projectId}/members/${targetUserId}/role`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ role_id: roleId }),
+        }
+      );
+      setProjMembers((prev) => prev.map((pm) => (pm.user_id === targetUserId ? updated : pm)));
+      pushToast('Member role updated', 'success');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to change member role', 'error');
+    }
+  };
+
+  const handleRemoveMember = async (pm: ProjectMember) => {
+    if (!projectId || !window.confirm(`Remove ${pm.user.full_name} from this project?`)) return;
+    try {
+      await apiFetch(`/projects/${projectId}/members/${pm.user_id}`, { method: 'DELETE' });
+      setProjMembers((prev) => prev.filter((x) => x.user_id !== pm.user_id));
+      pushToast(`Removed ${pm.user.full_name}`, 'info');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to remove member', 'error');
+    }
+  };
+
+  // --- Invitations handlers ---
+  const handleSendInvite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!projectId || (!selectedUser && !inviteInput.trim())) return;
+    setInviting(true);
+    try {
+      const body = selectedUser
+        ? { user_id: selectedUser.id, role_id: inviteRoleId || null }
+        : { identifier: inviteInput.trim(), role_id: inviteRoleId || null };
+      const created = await apiFetch<ProjectInvitation>(`/projects/${projectId}/invitations`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      setInvitations((prev) => [created, ...prev]);
+      setInviteInput('');
+      setSelectedUser(null);
+      setSearchResults([]);
+      pushToast('Project invitation sent!', 'success');
+    } catch (err: any) {
+      pushToast(err.message || 'Could not send invitation', 'error');
+    } finally {
+      setInviting(false);
+    }
+  };
+
+  const handleRevokeInvite = async (invId: string) => {
+    if (!projectId) return;
+    try {
+      await apiFetch(`/projects/${projectId}/invitations/${invId}`, { method: 'DELETE' });
+      setInvitations((prev) => prev.map((i) => (i.id === invId ? { ...i, status: 'revoked' } : i)));
+      pushToast('Invitation revoked', 'info');
+    } catch (err: any) {
+      pushToast(err.message || 'Failed to revoke invitation', 'error');
     }
   };
 
@@ -135,101 +490,128 @@ export function ProjectOverview() {
     );
   }
 
-  const nonMembers = wsMembers.filter(
-    (wm) => !projMembers.some((pm) => pm.user_id === wm.user_id)
-  );
   const isWsAdmin =
     activeWorkspace?.current_user_role === 'owner' || activeWorkspace?.current_user_role === 'admin';
+  const selectedRole = roles.find((r) => r.id === selectedRoleId);
 
   return (
     <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div className="flex items-start gap-3">
           <div
-            className="w-11 h-11 rounded-xl flex items-center justify-center text-white font-bold text-sm shrink-0 mt-0.5"
+            className="w-9 h-9 rounded-[3px] flex items-center justify-center text-white font-mono font-semibold text-xs shrink-0 mt-0.5"
             style={{ backgroundColor: project.color }}
           >
             {project.key}
           </div>
           <div>
-            <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl font-bold text-primary">{project.name}</h1>
-              <Badge tone="success" className="capitalize">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl font-semibold tracking-tight text-primary">{project.name}</h1>
+              <Badge tone="success" className="uppercase">
                 {project.status}
               </Badge>
+              {project.current_user_role_name && (
+                <span
+                  className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-[2px] border bg-[var(--bg-elevated)] text-primary"
+                  style={{ borderColor: project.current_user_role_color || 'var(--accent)' }}
+                >
+                  {project.current_user_role_name}
+                </span>
+              )}
             </div>
-            <p className="text-sm text-secondary mt-1">
+            <p className="text-xs text-secondary mt-1">
               {project.description || 'No project description provided.'}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => setSettingsOpen(true)}>
-            <Settings className="w-4 h-4" />
-            Project Settings
+          {canInviteMembers && (
+            <Button variant="secondary" size="sm" onClick={() => setInviteOpen(true)}>
+              <UserPlus className="w-3.5 h-3.5" />
+              Invite Member
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setSettingsTab(
+                canEditSettings ? 'general' : canManageLabels ? 'labels' : 'roles'
+              );
+              setSettingsOpen(true);
+            }}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            {canManageRoles || canManageLabels || canEditSettings
+              ? 'Settings, Roles & Labels'
+              : 'Roles & Labels'}
           </Button>
-          {isWsAdmin && (
-            <Button variant="danger" onClick={handleDeleteProject}>
-              <Trash2 className="w-4 h-4" />
+          {(isWsAdmin || isOwnerRole) && (
+            <Button variant="danger" size="sm" onClick={handleDeleteProject}>
+              <Trash2 className="w-3.5 h-3.5" />
               Delete
             </Button>
           )}
         </div>
       </div>
 
-      {/* Quick Module Launchers */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      {/* Exposed Hairline Module Matrix */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]">
         <Link
           to={`/app/projects/${project.id}/chat`}
-          className="surface-card rounded-xl p-4 hover:border-[var(--accent)] transition-colors flex items-center gap-3"
+          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
         >
-          <div className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center">
-            <Hash className="w-4 h-4" />
+          <div className="flex items-center justify-between text-muted">
+            <Hash className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span className="text-[10px] font-mono tabular-nums">{project.channel_count} CH</span>
           </div>
           <div>
-            <div className="text-sm font-semibold text-primary">Channels & Chat</div>
-            <div className="text-xs text-muted">{project.channel_count} channels</div>
+            <div className="text-[13px] font-semibold text-primary">Channels & Chat</div>
+            <div className="text-[11px] text-secondary">Real-time messaging</div>
           </div>
         </Link>
 
         <Link
           to={`/app/projects/${project.id}/tasks`}
-          className="surface-card rounded-xl p-4 hover:border-[var(--accent)] transition-colors flex items-center gap-3"
+          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
         >
-          <div className="w-9 h-9 rounded-lg bg-emerald-500/12 text-emerald-400 flex items-center justify-center">
-            <KanbanSquare className="w-4 h-4" />
+          <div className="flex items-center justify-between text-muted">
+            <KanbanSquare className="w-3.5 h-3.5 text-primary" />
+            <span className="text-[10px] font-mono tabular-nums">{project.task_count} TASKS</span>
           </div>
           <div>
-            <div className="text-sm font-semibold text-primary">Kanban Board</div>
-            <div className="text-xs text-muted">{project.task_count} tracked tasks</div>
+            <div className="text-[13px] font-semibold text-primary">Kanban Board</div>
+            <div className="text-[11px] text-secondary">5-stage execution</div>
           </div>
         </Link>
 
         <Link
           to={`/app/projects/${project.id}/files`}
-          className="surface-card rounded-xl p-4 hover:border-[var(--accent)] transition-colors flex items-center gap-3"
+          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
         >
-          <div className="w-9 h-9 rounded-lg bg-amber-500/12 text-amber-400 flex items-center justify-center">
-            <FolderOpen className="w-4 h-4" />
+          <div className="flex items-center justify-between text-muted">
+            <FolderOpen className="w-3.5 h-3.5 text-primary" />
+            <span className="text-[10px] font-mono">DRIVE</span>
           </div>
           <div>
-            <div className="text-sm font-semibold text-primary">Shared Drive</div>
-            <div className="text-xs text-muted">Docs, specs & assets</div>
+            <div className="text-[13px] font-semibold text-primary">Shared Drive</div>
+            <div className="text-[11px] text-secondary">Docs, specs & assets</div>
           </div>
         </Link>
 
         <Link
           to={`/app/projects/${project.id}/github`}
-          className="surface-card rounded-xl p-4 hover:border-[var(--accent)] transition-colors flex items-center gap-3"
+          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
         >
-          <div className="w-9 h-9 rounded-lg bg-purple-500/12 text-purple-400 flex items-center justify-center">
-            <GitBranch className="w-4 h-4" />
+          <div className="flex items-center justify-between text-muted">
+            <GitBranch className="w-3.5 h-3.5 text-primary" />
+            <span className="text-[10px] font-mono">SYNC</span>
           </div>
           <div>
-            <div className="text-sm font-semibold text-primary">GitHub Integration</div>
-            <div className="text-xs text-muted">Branches, PRs & issues</div>
+            <div className="text-[13px] font-semibold text-primary">GitHub</div>
+            <div className="text-[11px] text-secondary">Branches, PRs & issues</div>
           </div>
         </Link>
       </div>
@@ -238,24 +620,71 @@ export function ProjectOverview() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* README */}
         <section className="lg:col-span-2 space-y-5">
-          <div className="surface-card rounded-xl p-5">
+          <div className="surface-card rounded-[3px] p-5">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-[var(--border-subtle)]">
-              <h2 className="text-sm font-semibold text-primary">README.md</h2>
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="text-xs text-[var(--accent)] hover:underline cursor-pointer"
-              >
-                Edit README
-              </button>
+              <h2 className="kicker">README.md</h2>
+              {canEditSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsTab('general');
+                    setSettingsOpen(true);
+                  }}
+                  className="text-[11px] font-mono text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Edit README
+                </button>
+              )}
             </div>
             <pre className="whitespace-pre-wrap font-sans text-sm text-secondary leading-relaxed">
-              {project.readme || 'No README content yet. Click "Edit README" to document this project.'}
+              {project.readme ||
+                'No README content yet. Document architecture and conventions here.'}
             </pre>
           </div>
 
+          {/* Labels Quick Preview */}
+          <div className="surface-card rounded-[3px] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 kicker">
+                <Tag className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Project Labels ({labels.length})
+              </div>
+              {canManageLabels && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettingsTab('labels');
+                    setSettingsOpen(true);
+                  }}
+                  className="text-[11px] font-mono text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Manage Labels
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {labels.map((lb) => (
+                <span
+                  key={lb.id}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-mono font-medium rounded-[2px] border"
+                  style={{
+                    borderColor: `${lb.color}55`,
+                    backgroundColor: `${lb.color}1a`,
+                    color: lb.color,
+                  }}
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full"
+                    style={{ backgroundColor: lb.color }}
+                  />
+                  {lb.name}
+                </span>
+              ))}
+            </div>
+          </div>
+
           {/* AI Readiness Card */}
-          <div className="surface-card rounded-xl p-5 space-y-2.5">
+          <div className="surface-card rounded-[3px] p-5 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-primary">
                 <Sparkles className="w-4 h-4 text-[var(--accent)]" />
@@ -278,76 +707,114 @@ export function ProjectOverview() {
 
         {/* Right Panel: Members & Activity */}
         <aside className="space-y-6">
-          <div className="surface-card rounded-xl p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-primary flex items-center gap-1.5">
-              <Users className="w-4 h-4 text-secondary" />
-              Project Members ({projMembers.length})
-            </h2>
-            <div className="space-y-2.5">
-              {projMembers.map((pm) => (
-                <div key={pm.id} className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Avatar name={pm.user.full_name} avatarUrl={pm.user.avatar_url} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-primary truncate">
-                        {pm.user.full_name}
-                      </div>
-                      <div className="text-[11px] text-muted truncate">@{pm.user.username}</div>
-                    </div>
-                  </div>
-                  <Badge className="capitalize">{pm.role}</Badge>
-                </div>
-              ))}
+          <div className="surface-card rounded-[3px] p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+              <h2 className="kicker flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5" />
+                Project Members ({projMembers.length})
+              </h2>
+              {canInviteMembers && (
+                <button
+                  type="button"
+                  onClick={() => setInviteOpen(true)}
+                  className="text-[11px] font-mono text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  + Invite
+                </button>
+              )}
             </div>
 
-            {nonMembers.length > 0 && (
-              <form
-                onSubmit={handleAddMember}
-                className="pt-3 border-t border-[var(--border-subtle)] flex items-center gap-2"
-              >
-                <select
-                  aria-label="Select workspace member to add"
-                  value={addMemberUserId}
-                  onChange={(e) => setAddMemberUserId(e.target.value)}
-                  className="flex-1 min-w-0 px-2 py-1.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                >
-                  <option value="">Add member…</option>
-                  {nonMembers.map((m) => (
-                    <option key={m.user_id} value={m.user_id}>
-                      {m.user.full_name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Member role"
-                  value={addMemberRole}
-                  onChange={(e) => setAddMemberRole(e.target.value as any)}
-                  className="px-2 py-1.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                >
-                  <option value="member">Member</option>
-                  <option value="lead">Lead</option>
-                  <option value="viewer">Viewer</option>
-                </select>
-                <Button type="submit" size="sm" disabled={!addMemberUserId}>
-                  <UserPlus className="w-3.5 h-3.5" />
-                </Button>
-              </form>
-            )}
+            <div className="space-y-2.5">
+              {projMembers.map((pm) => {
+                const roleColor = pm.role_color || '#7c3aed';
+                const memberRoleName = pm.role_name || pm.role;
+                const isMemberOwner = memberRoleName.toLowerCase() === 'owner';
+                const canAssignThis =
+                  canManageRoles &&
+                  !isMemberOwner &&
+                  (pm.user_id !== user?.id || isOwnerRole);
+
+                return (
+                  <div key={pm.id} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Avatar
+                        name={pm.user.full_name}
+                        avatarUrl={pm.user.avatar_url}
+                        size="sm"
+                        presence={getUserPresence(pm.user_id, pm.user.presence_status)}
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-medium text-primary truncate">
+                          {pm.user.full_name}
+                        </div>
+                        <div className="text-[11px] text-muted truncate">
+                          @{pm.user.username}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {canAssignThis && roles.length > 0 ? (
+                        <select
+                          aria-label={`Role for ${pm.user.full_name}`}
+                          value={pm.role_id || ''}
+                          onChange={(e) => handleChangeMemberRole(pm.user_id, e.target.value)}
+                          className="px-2 py-1 text-[11px] rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                        >
+                          {roles
+                            .filter((r) => !r.is_owner || isOwnerRole)
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.name}
+                              </option>
+                            ))}
+                        </select>
+                      ) : (
+                        <span
+                          className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-[2px] border"
+                          style={{
+                            borderColor: `${roleColor}55`,
+                            backgroundColor: `${roleColor}18`,
+                            color: roleColor,
+                          }}
+                        >
+                          {memberRoleName}
+                        </span>
+                      )}
+
+                      {canRemoveMembers && !isMemberOwner && pm.user_id !== user?.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveMember(pm)}
+                          aria-label={`Remove ${pm.user.full_name}`}
+                          className="p-1 rounded-[2px] text-muted hover:text-[var(--danger)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="surface-card rounded-xl p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-primary flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-secondary" />
+          <div className="surface-card rounded-[3px] p-4 space-y-3">
+            <h2 className="kicker flex items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2.5">
+              <Activity className="w-3.5 h-3.5" />
               Project Feed
             </h2>
             {activity.length === 0 ? (
               <p className="text-xs text-muted">No recent project activity.</p>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {activity.slice(0, 10).map((a) => (
-                  <div key={a.id} className="text-xs border-l-2 border-[var(--border-strong)] pl-2.5">
+                  <div
+                    key={a.id}
+                    className="text-xs border-l border-[var(--border-strong)] pl-2.5"
+                  >
                     <p className="text-primary leading-snug">{a.summary}</p>
-                    <span className="text-[11px] text-muted">
+                    <span className="text-[10px] font-mono text-muted tabular-nums">
                       {new Date(a.created_at).toLocaleString()}
                     </span>
                   </div>
@@ -358,42 +825,554 @@ export function ProjectOverview() {
         </aside>
       </div>
 
-      {/* Settings Modal */}
+      {/* Invite Members Modal (by Username or Email) */}
+      <Modal
+        open={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        title={`Invite Members to ${project.name}`}
+        wide
+      >
+        <div className="space-y-5">
+          <form onSubmit={handleSendInvite} className="space-y-3">
+            <div className="relative">
+              <Input
+                label="Username or Email Address"
+                placeholder="Search @username, name, or type email address..."
+                value={inviteInput}
+                onChange={(e) => {
+                  setInviteInput(e.target.value);
+                  setSelectedUser(null);
+                }}
+                required={!selectedUser}
+              />
+              {searchResults.length > 0 && (
+                <div className="mt-1 rounded-xl surface-elevated border border-[var(--border-strong)] shadow-xl divide-y divide-[var(--border-subtle)] max-h-56 overflow-y-auto">
+                  {searchResults.map((u) => {
+                    const alreadyMember = projMembers.some((m) => m.user_id === u.id);
+                    const alreadyPending = invitations.some(
+                      (i) => i.status === 'pending' && i.invited_user_id === u.id
+                    );
+                    const blocked = alreadyMember || alreadyPending;
+
+                    return (
+                      <button
+                        key={u.id}
+                        type="button"
+                        disabled={blocked}
+                        onClick={() => {
+                          setSelectedUser(u);
+                          setInviteInput(`@${u.username}`);
+                          setSearchResults([]);
+                        }}
+                        className="w-full px-3 py-2 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar
+                            name={u.full_name}
+                            avatarUrl={u.avatar_url}
+                            size="sm"
+                            presence={getUserPresence(u.id, u.presence_status)}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-primary truncate">
+                              {u.full_name}
+                            </div>
+                            <div className="text-[11px] text-muted truncate">
+                              @{u.username}
+                              {u.role_title ? ` · ${u.role_title}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        {alreadyMember ? (
+                          <Badge>Already Member</Badge>
+                        ) : alreadyPending ? (
+                          <Badge tone="warning">Pending</Badge>
+                        ) : (
+                          <span className="text-[11px] text-[var(--accent)] font-medium">
+                            Select
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {selectedUser && (
+              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--accent-soft)] border border-violet-500/30 text-xs">
+                <span>
+                  Inviting <strong>{selectedUser.full_name}</strong> (@{selectedUser.username})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedUser(null);
+                    setInviteInput('');
+                  }}
+                  className="text-muted hover:text-primary cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+              <div className="flex-1 flex flex-col gap-1.5">
+                <label htmlFor="invite-role" className="text-xs font-medium text-secondary">
+                  Assign Role
+                </label>
+                <select
+                  id="invite-role"
+                  value={inviteRoleId}
+                  onChange={(e) => setInviteRoleId(e.target.value)}
+                  className="px-3 py-2 text-sm rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                >
+                  {roles
+                    .filter((r) => !r.is_owner || isOwnerRole)
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <Button type="submit" loading={inviting}>
+                <UserPlus className="w-4 h-4" />
+                Send Invitation
+              </Button>
+            </div>
+          </form>
+
+          {/* Pending / Recent Invitations */}
+          {invitations.length > 0 && (
+            <div className="border-t border-[var(--border-subtle)] pt-4 space-y-2.5">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
+                Invitations
+              </h3>
+              <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden max-h-48 overflow-y-auto">
+                {invitations.map((inv) => (
+                  <div
+                    key={inv.id}
+                    className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-primary truncate">
+                        {inv.invited_user
+                          ? `${inv.invited_user.full_name} (@${inv.invited_user.username})`
+                          : inv.invited_username
+                          ? `@${inv.invited_username}`
+                          : inv.invited_email}
+                      </div>
+                      <div className="text-[11px] text-muted">Role: {inv.role_name}</div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge
+                        tone={
+                          inv.status === 'accepted'
+                            ? 'success'
+                            : inv.status === 'pending'
+                            ? 'accent'
+                            : 'neutral'
+                        }
+                        className="capitalize"
+                      >
+                        {inv.status}
+                      </Badge>
+                      {inv.status === 'pending' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevokeInvite(inv.id)}
+                          className="text-[11px] text-rose-400 hover:underline cursor-pointer"
+                        >
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Project Settings, Labels & Role Management Modal */}
       <Modal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        title="Project Settings"
+        title="Project Governance & Settings"
         wide
       >
-        <form onSubmit={handleSaveSettings} className="space-y-4">
-          <Input
-            label="Project Name"
-            value={editName}
-            onChange={(e) => setEditName(e.target.value)}
-            required
-          />
-          <Textarea
-            label="Description"
-            rows={2}
-            value={editDesc}
-            onChange={(e) => setEditDesc(e.target.value)}
-          />
-          <Textarea
-            label="README (Markdown)"
-            rows={8}
-            value={editReadme}
-            onChange={(e) => setEditReadme(e.target.value)}
-            className="font-mono text-xs"
-          />
-          <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={() => setSettingsOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={saving}>
-              Save Changes
-            </Button>
+        <div className="space-y-5">
+          {/* Modal Tabs */}
+          <div className="flex items-center gap-1 border-b border-[var(--border-subtle)] pb-2">
+            {canEditSettings && (
+              <button
+                type="button"
+                onClick={() => setSettingsTab('general')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+                  settingsTab === 'general'
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'text-secondary hover:bg-[var(--bg-hover)]'
+                }`}
+              >
+                General Settings
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSettingsTab('labels')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                settingsTab === 'labels'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-secondary hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <Tag className="w-3.5 h-3.5" />
+              Labels ({labels.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setSettingsTab('roles')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                settingsTab === 'roles'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-secondary hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <Shield className="w-3.5 h-3.5" />
+              Roles & Permissions ({roles.length})
+            </button>
           </div>
-        </form>
+
+          {/* Tab 1: General */}
+          {settingsTab === 'general' && canEditSettings && (
+            <form onSubmit={handleSaveSettings} className="space-y-4">
+              <Input
+                label="Project Name"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                required
+              />
+              <Textarea
+                label="Description"
+                rows={2}
+                value={editDesc}
+                onChange={(e) => setEditDesc(e.target.value)}
+              />
+              <Textarea
+                label="README (Markdown)"
+                rows={8}
+                value={editReadme}
+                onChange={(e) => setEditReadme(e.target.value)}
+                className="font-mono text-xs"
+              />
+              <div className="flex justify-end gap-2">
+                <Button variant="secondary" onClick={() => setSettingsOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" loading={saving}>
+                  Save Changes
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {/* Tab 2: Labels Management */}
+          {settingsTab === 'labels' && (
+            <div className="space-y-4">
+              {canManageLabels && (
+                <form
+                  onSubmit={handleCreateLabel}
+                  className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-3"
+                >
+                  <div className="text-xs font-semibold text-primary">Create Project Label</div>
+                  <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                    <div className="flex-1">
+                      <Input
+                        label="Label Name"
+                        placeholder="e.g., High Priority, Security, UI Polish..."
+                        value={newLabelName}
+                        onChange={(e) => setNewLabelName(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1">
+                        {PRESET_COLORS.map((hex) => (
+                          <button
+                            key={hex}
+                            type="button"
+                            onClick={() => setNewLabelColor(hex)}
+                            aria-label={`Select color ${hex}`}
+                            className={`w-6 h-6 rounded-full cursor-pointer border-2 ${
+                              newLabelColor === hex ? 'border-white scale-110' : 'border-transparent'
+                            }`}
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                      <input
+                        type="color"
+                        aria-label="Custom label color"
+                        value={newLabelColor}
+                        onChange={(e) => setNewLabelColor(e.target.value)}
+                        className="w-8 h-8 rounded cursor-pointer bg-transparent border-0"
+                      />
+                    </div>
+                    <Button type="submit" size="sm">
+                      <Plus className="w-3.5 h-3.5" />
+                      Add Label
+                    </Button>
+                  </div>
+                </form>
+              )}
+
+              <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden">
+                {labels.map((lb) =>
+                  editingLabel?.id === lb.id ? (
+                    <form
+                      key={lb.id}
+                      onSubmit={handleSaveLabelEdit}
+                      className="p-3 flex flex-wrap items-center gap-2 bg-[var(--bg-elevated)]"
+                    >
+                      <input
+                        type="color"
+                        value={editLabelColor}
+                        onChange={(e) => setEditLabelColor(e.target.value)}
+                        className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
+                      />
+                      <input
+                        value={editLabelName}
+                        onChange={(e) => setEditLabelName(e.target.value)}
+                        className="flex-1 px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                        required
+                      />
+                      <Button type="submit" size="sm">
+                        <Check className="w-3.5 h-3.5" />
+                        Save
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => setEditingLabel(null)}
+                      >
+                        Cancel
+                      </Button>
+                    </form>
+                  ) : (
+                    <div
+                      key={lb.id}
+                      className="px-3.5 py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <span
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border"
+                        style={{
+                          borderColor: `${lb.color}55`,
+                          backgroundColor: `${lb.color}18`,
+                          color: lb.color,
+                        }}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: lb.color }}
+                        />
+                        {lb.name}
+                      </span>
+                      {canManageLabels && (
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingLabel(lb);
+                              setEditLabelName(lb.name);
+                              setEditLabelColor(lb.color);
+                            }}
+                            aria-label={`Edit label ${lb.name}`}
+                            className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteLabel(lb)}
+                            aria-label={`Delete label ${lb.name}`}
+                            className="p-1.5 rounded-lg text-muted hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: Custom Roles & Permissions */}
+          {settingsTab === 'roles' && (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Role List */}
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  {roles.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => selectRole(r)}
+                      className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs text-left border cursor-pointer transition-colors ${
+                        selectedRoleId === r.id
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-primary font-semibold'
+                          : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-secondary hover:text-primary'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 truncate">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: r.color }}
+                        />
+                        <span className="truncate">{r.name}</span>
+                      </span>
+                      <span className="text-[10px] text-muted">{r.member_count}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {canManageRoles && (
+                  <div className="p-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2">
+                    <div className="text-[11px] font-semibold text-primary">New Custom Role</div>
+                    <input
+                      value={newRoleName}
+                      onChange={(e) => setNewRoleName(e.target.value)}
+                      placeholder="e.g., QA Lead, Security..."
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <input
+                        type="color"
+                        value={newRoleColor}
+                        onChange={(e) => setNewRoleColor(e.target.value)}
+                        aria-label="New role color"
+                        className="w-7 h-7 rounded cursor-pointer bg-transparent border-0"
+                      />
+                      <Button
+                        size="sm"
+                        loading={creatingRole}
+                        disabled={!newRoleName.trim()}
+                        onClick={() => handleCreateCustomRole()}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Create Role
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Role Permission Matrix */}
+              {selectedRole && (
+                <div className="md:col-span-2 p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        disabled={!canManageRoles || selectedRole.is_owner}
+                        value={roleColorDraft}
+                        onChange={(e) => setRoleColorDraft(e.target.value)}
+                        aria-label="Role color"
+                        className="w-7 h-7 rounded cursor-pointer bg-transparent border-0 disabled:opacity-50"
+                      />
+                      <input
+                        disabled={!canManageRoles || selectedRole.is_owner}
+                        value={roleNameDraft}
+                        onChange={(e) => setRoleNameDraft(e.target.value)}
+                        aria-label="Role name"
+                        className="px-2.5 py-1 text-sm font-semibold rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary disabled:opacity-60"
+                      />
+                      {selectedRole.is_owner && <Badge tone="accent">Protected Owner</Badge>}
+                    </div>
+
+                    {canManageRoles && (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => handleCreateCustomRole(selectedRole.id)}
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                          Duplicate
+                        </Button>
+                        {!selectedRole.is_system && !selectedRole.is_owner && (
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => handleDeleteRole(selectedRole)}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-4 max-h-80 overflow-y-auto pr-1 scroll-region">
+                    {PERMISSION_GROUPS.map((grp) => (
+                      <div key={grp.title} className="space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+                          {grp.title}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          {grp.items.map((perm) => {
+                            const checked = selectedRole.is_owner || Boolean(rolePermsDraft[perm.key]);
+                            const locked =
+                              !canManageRoles ||
+                              selectedRole.is_owner ||
+                              (perm.key === 'manage_roles' && !isOwnerRole);
+
+                            return (
+                              <label
+                                key={perm.key}
+                                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
+                                  checked
+                                    ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)]/40 text-primary'
+                                    : 'border-[var(--border-subtle)] text-secondary'
+                                } ${locked ? 'opacity-65 cursor-not-allowed' : 'cursor-pointer'}`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={locked}
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setRolePermsDraft((prev) => ({
+                                      ...prev,
+                                      [perm.key]: e.target.checked,
+                                    }))
+                                  }
+                                  className="accent-[var(--accent)]"
+                                />
+                                <span>{perm.label}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {canManageRoles && !selectedRole.is_owner && (
+                    <div className="flex justify-end pt-2 border-t border-[var(--border-subtle)]">
+                      <Button size="sm" loading={savingRole} onClick={handleSaveRole}>
+                        Save Role & Permissions
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       </Modal>
     </div>
   );

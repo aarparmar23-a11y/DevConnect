@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, selectinload
 
-from app.core.deps import get_current_user, get_workspace_membership, verify_project_access
+from app.core.deps import (
+    get_current_user,
+    get_effective_project_context,
+    get_workspace_membership,
+    require_project_permission,
+    verify_project_access,
+)
 from app.core.logging import logger
 from app.db.session import get_db
 from app.models.chat import (
@@ -21,6 +27,8 @@ from app.models.chat import (
     MessageReaction,
 )
 from app.models.file import FileItem
+from app.models.notification import Notification
+from app.models.project import ProjectMember
 from app.models.user import User
 from app.schemas.core import UserSummary
 from app.schemas.domain import (
@@ -37,6 +45,7 @@ from app.schemas.domain import (
     ReplyPreviewOut,
 )
 from app.services.activity import create_notification
+from app.services.realtime import push_notification_ws, resolve_mentioned_project_users
 from app.services.websocket import ws_manager
 
 router = APIRouter(tags=["chat"])
@@ -179,7 +188,7 @@ def create_channel(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _ = verify_project_access(db, project_id, current_user.id)
+    proj, _, _, _, _ = require_project_permission(db, project_id, current_user.id, "send_messages")
     exists = (
         db.query(Channel)
         .filter(Channel.project_id == project_id, Channel.name == payload.name.lower())
@@ -225,7 +234,7 @@ def list_channel_messages(
     if not ch:
         raise HTTPException(status_code=404, detail="Channel not found")
     if ch.project_id:
-        verify_project_access(db, ch.project_id, current_user.id)
+        require_project_permission(db, ch.project_id, current_user.id, "send_messages")
     else:
         get_workspace_membership(db, ch.workspace_id, current_user.id)
 
@@ -288,7 +297,7 @@ def post_channel_message(
     if not ch:
         raise HTTPException(status_code=404, detail="Channel not found")
     if ch.project_id:
-        verify_project_access(db, ch.project_id, current_user.id)
+        require_project_permission(db, ch.project_id, current_user.id, "send_messages")
     else:
         get_workspace_membership(db, ch.workspace_id, current_user.id)
 
@@ -336,6 +345,30 @@ def post_channel_message(
                 )
             )
 
+    notifs: list[Notification] = []
+    notified_users: set[str] = {current_user.id}
+
+    if ch.project_id:
+        mentioned = resolve_mentioned_project_users(
+            db, ch.project_id, msg.content, exclude_user_id=current_user.id
+        )
+        for mu in mentioned:
+            if mu.id not in notified_users:
+                notified_users.add(mu.id)
+                notifs.append(
+                    create_notification(
+                        db,
+                        user_id=mu.id,
+                        workspace_id=ch.workspace_id,
+                        project_id=ch.project_id,
+                        actor_id=current_user.id,
+                        type="mention",
+                        title=f"Mentioned in #{ch.name}",
+                        body=f"{current_user.full_name} mentioned you: {msg.content[:120]}",
+                        link=f"/app/projects/{ch.project_id}/chat",
+                    )
+                )
+
     reply_preview: Optional[ReplyPreviewOut] = None
     if payload.reply_to_id:
         parent = (
@@ -350,21 +383,45 @@ def post_channel_message(
                 sender_name=parent.sender.full_name if parent.sender else "Unknown",
                 content=parent.content[:140],
             )
-            if parent.sender_id != current_user.id:
-                create_notification(
-                    db,
-                    user_id=parent.sender_id,
-                    workspace_id=ch.workspace_id,
-                    project_id=ch.project_id,
-                    actor_id=current_user.id,
-                    type="message",
-                    title=f"Reply in #{ch.name}",
-                    body=f"{current_user.full_name}: {msg.content[:120]}",
-                    link=f"/app/projects/{ch.project_id}/chat" if ch.project_id else "/app",
+            if parent.sender_id not in notified_users:
+                notified_users.add(parent.sender_id)
+                notifs.append(
+                    create_notification(
+                        db,
+                        user_id=parent.sender_id,
+                        workspace_id=ch.workspace_id,
+                        project_id=ch.project_id,
+                        actor_id=current_user.id,
+                        type="message",
+                        title=f"Reply in #{ch.name}",
+                        body=f"{current_user.full_name}: {msg.content[:120]}",
+                        link=f"/app/projects/{ch.project_id}/chat" if ch.project_id else "/app",
+                    )
+                )
+
+    if ch.project_id:
+        p_members = db.query(ProjectMember).filter(ProjectMember.project_id == ch.project_id).all()
+        for pm in p_members:
+            if pm.user_id not in notified_users:
+                notified_users.add(pm.user_id)
+                notifs.append(
+                    create_notification(
+                        db,
+                        user_id=pm.user_id,
+                        workspace_id=ch.workspace_id,
+                        project_id=ch.project_id,
+                        actor_id=current_user.id,
+                        type="message",
+                        title=f"New message in #{ch.name}",
+                        body=f"{current_user.full_name}: {msg.content[:120]}",
+                        link=f"/app/projects/{ch.project_id}/chat",
+                    )
                 )
 
     _upsert_channel_read_state(db, channel_id, current_user.id, now)
     db.commit()
+    for n in notifs:
+        push_notification_ws(n, actor=current_user)
     t_db = (time.perf_counter() - t0) * 1000
 
     serialized = MessageOut(
@@ -660,7 +717,7 @@ def post_dm_message(
             )
 
     other_id = thread.user_b_id if thread.user_a_id == current_user.id else thread.user_a_id
-    create_notification(
+    dm_notif = create_notification(
         db,
         user_id=other_id,
         workspace_id=thread.workspace_id,
@@ -699,7 +756,7 @@ def post_dm_message(
         "message": serialized.model_dump(mode="json"),
     }
     _dispatch_ws(ws_manager.broadcast_to_room, f"dm:{thread_id}", payload_ws)
-    _dispatch_ws(ws_manager.send_to_user, other_id, {"type": "notification:new"})
+    push_notification_ws(dm_notif, actor=current_user)
     t_ws = (time.perf_counter() - t_ws0) * 1000
 
     logger.info(
@@ -730,6 +787,10 @@ def edit_message(
         raise HTTPException(status_code=404, detail="Message not found")
     if msg.sender_id != current_user.id:
         raise HTTPException(status_code=403, detail="You can only edit your own messages")
+    if msg.channel_id:
+        ch = db.get(Channel, msg.channel_id)
+        if ch and ch.project_id:
+            require_project_permission(db, ch.project_id, current_user.id, "edit_own_messages")
 
     msg.content = payload.content.strip()
     msg.is_edited = True
@@ -755,7 +816,17 @@ def delete_message(
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
     ws_member = get_workspace_membership(db, msg.workspace_id, current_user.id)
-    if msg.sender_id != current_user.id and ws_member.role not in ("owner", "admin"):
+    permitted = msg.sender_id == current_user.id or ws_member.role in ("owner", "admin")
+    if msg.channel_id:
+        ch = db.get(Channel, msg.channel_id)
+        if ch and ch.project_id:
+            _, _, _, _, allowed = get_effective_project_context(
+                db, ch.project_id, current_user.id
+            )
+            permitted = "delete_messages" in allowed or (
+                msg.sender_id == current_user.id and "edit_own_messages" in allowed
+            )
+    if not permitted:
         raise HTTPException(status_code=403, detail="Not permitted to delete this message")
 
     room = f"channel:{msg.channel_id}" if msg.channel_id else f"dm:{msg.dm_thread_id}"

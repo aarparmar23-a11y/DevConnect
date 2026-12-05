@@ -360,3 +360,240 @@ def test_chat_pagination_and_realtime_ws_broadcast(client: TestClient):
                 break
         assert received is not None
         assert received["message"]["content"] == "Realtime broadcast check"
+
+
+def test_rbac_roles_labels_presence_invites_and_realtime_sync(client: TestClient):
+    owner_h, owner_data = _register_and_headers(
+        client, "rbac.owner@devspace.dev", "rbacowner", "RBAC Owner"
+    )
+    dev_h, dev_data = _register_and_headers(
+        client, "rbac.dev@devspace.dev", "rbacdev", "RBAC Dev"
+    )
+    outsider_h, outsider_data = _register_and_headers(
+        client, "rbac.outsider@devspace.dev", "rbacoutsider", "RBAC Outsider"
+    )
+
+    # 1. Create workspace and project
+    ws = client.post(
+        "/api/v1/workspaces",
+        headers=owner_h,
+        json={"name": "RBAC Workspace", "description": "Testing RBAC & Realtime"},
+    ).json()
+    proj = client.post(
+        f"/api/v1/workspaces/{ws['id']}/projects",
+        headers=owner_h,
+        json={"name": "Governance App", "key": "GOV", "description": "RBAC"},
+    ).json()
+    proj_id = proj["id"]
+    assert proj["current_user_role_name"] == "Owner"
+    assert "manage_roles" in proj["current_user_permissions"]
+
+    # 2. Roles hierarchy + custom role create / duplicate / edit / delete + owner lockout checks
+    roles = client.get(f"/api/v1/projects/{proj_id}/roles", headers=owner_h).json()
+    role_names = {r["name"]: r for r in roles}
+    for expected in ("Owner", "Admin", "Developer", "Designer", "Tester", "Member", "Viewer"):
+        assert expected in role_names
+
+    # Owner role is protected
+    owner_role = role_names["Owner"]
+    assert (
+        client.patch(
+            f"/api/v1/projects/{proj_id}/roles/{owner_role['id']}",
+            headers=owner_h,
+            json={"name": "Hacked"},
+        ).status_code
+        == 403
+    )
+
+    # Create & duplicate custom role
+    qa_role = client.post(
+        f"/api/v1/projects/{proj_id}/roles",
+        headers=owner_h,
+        json={
+            "name": "QA Lead",
+            "color": "#f59e0b",
+            "copy_from_role_id": role_names["Viewer"]["id"],
+            "permissions": {"create_tasks": True, "comment_on_tasks": True},
+        },
+    )
+    assert qa_role.status_code == 201, qa_role.text
+    qa_role_data = qa_role.json()
+    assert qa_role_data["permissions"]["create_tasks"] is True
+    assert qa_role_data["permissions"]["delete_tasks"] is False
+
+    # 3. Invite member by username/email autocomplete (no email exposed!) & accept flow
+    search_res = client.get(
+        f"/api/v1/projects/{proj_id}/invitations/search-users?q=rbacdev",
+        headers=owner_h,
+    )
+    assert search_res.status_code == 200
+    found = search_res.json()
+    assert any(u["username"] == "rbacdev" for u in found)
+    assert all("email" not in u for u in found)
+
+    inv_resp = client.post(
+        f"/api/v1/projects/{proj_id}/invitations",
+        headers=owner_h,
+        json={"identifier": "@rbacdev", "role_id": role_names["Viewer"]["id"]},
+    )
+    assert inv_resp.status_code == 201, inv_resp.text
+    inv_token = inv_resp.json()["token"]
+
+    # Duplicate pending invite is rejected
+    dup_inv = client.post(
+        f"/api/v1/projects/{proj_id}/invitations",
+        headers=owner_h,
+        json={"identifier": "rbacdev", "role_id": role_names["Viewer"]["id"]},
+    )
+    assert dup_inv.status_code == 409
+
+    # Dev sees pending invite & accepts it
+    pending = client.get("/api/v1/project-invitations/pending", headers=dev_h).json()
+    assert any(p["token"] == inv_token for p in pending)
+    accepted = client.post(
+        f"/api/v1/project-invitations/{inv_token}/accept", headers=dev_h
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["role_name"] == "Viewer"
+
+    # Inviting existing member is rejected
+    again = client.post(
+        f"/api/v1/projects/{proj_id}/invitations",
+        headers=owner_h,
+        json={"identifier": "rbacdev", "role_id": role_names["Member"]["id"]},
+    )
+    assert again.status_code == 409
+
+    # 4. Strict backend enforcement for Viewer role
+    assert (
+        client.post(
+            f"/api/v1/projects/{proj_id}/tasks",
+            headers=dev_h,
+            json={"title": "Viewer forbidden task"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/api/v1/projects/{proj_id}/labels",
+            headers=dev_h,
+            json={"name": "Nope"},
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(
+            f"/api/v1/projects/{proj_id}/files/upload",
+            headers=dev_h,
+            files={"file": ("note.txt", b"hello", "text/plain")},
+            data={"visibility": "project"},
+        ).status_code
+        == 403
+    )
+    channels = client.get(f"/api/v1/projects/{proj_id}/channels", headers=dev_h).json()
+    assert (
+        client.post(
+            f"/api/v1/channels/{channels[0]['id']}/messages",
+            headers=dev_h,
+            json={"content": "Viewer cannot post"},
+        ).status_code
+        == 403
+    )
+    # Outsider cannot join project WS room or read project
+    assert client.get(f"/api/v1/projects/{proj_id}", headers=outsider_h).status_code == 403
+
+    # Upgrade dev to custom QA Lead role (can create tasks, cannot delete tasks)
+    up_role = client.patch(
+        f"/api/v1/projects/{proj_id}/members/{dev_data['user']['id']}/role",
+        headers=owner_h,
+        json={"role_id": qa_role_data["id"]},
+    )
+    assert up_role.status_code == 200
+    assert up_role.json()["role_name"] == "QA Lead"
+
+    # 5. Custom labels CRUD & cascade + filtering
+    custom_lb = client.post(
+        f"/api/v1/projects/{proj_id}/labels",
+        headers=owner_h,
+        json={"name": "Backend API", "color": "#10b981"},
+    ).json()
+    t1 = client.post(
+        f"/api/v1/projects/{proj_id}/tasks",
+        headers=dev_h,
+        json={"title": "Verify auth", "description": "Full check", "labels": ["Backend API"]},
+    )
+    assert t1.status_code == 201, t1.text
+    t1_id = t1.json()["id"]
+    # QA Lead cannot delete task
+    assert client.delete(f"/api/v1/tasks/{t1_id}", headers=dev_h).status_code == 403
+
+    # Rename label -> updates task's label list & filter works
+    patched_lb = client.patch(
+        f"/api/v1/labels/{custom_lb['id']}",
+        headers=owner_h,
+        json={"name": "Core API", "color": "#7c3aed"},
+    )
+    assert patched_lb.status_code == 200
+    filtered = client.get(
+        f"/api/v1/projects/{proj_id}/tasks?label=Core%20API", headers=owner_h
+    ).json()
+    assert len(filtered) == 1 and "Core API" in filtered[0]["labels"]
+
+    # Delete label -> cascades off tasks
+    assert client.delete(f"/api/v1/labels/{custom_lb['id']}", headers=owner_h).status_code == 204
+    t_after = client.get(f"/api/v1/projects/{proj_id}/tasks", headers=owner_h).json()
+    assert t_after[0]["labels"] == []
+
+    # Delete custom role -> member falls back to Member
+    assert (
+        client.delete(
+            f"/api/v1/projects/{proj_id}/roles/{qa_role_data['id']}", headers=owner_h
+        ).status_code
+        == 204
+    )
+    mems_after = client.get(f"/api/v1/projects/{proj_id}/members", headers=owner_h).json()
+    dev_mem = next(m for m in mems_after if m["user_id"] == dev_data["user"]["id"])
+    assert dev_mem["role_name"] == "Member"
+
+    # 6. Presence status persistence
+    for st in ("away", "busy", "dnd", "offline", "online"):
+        pr = client.patch("/api/v1/users/me/presence", headers=dev_h, json={"status": st})
+        assert pr.status_code == 200
+        assert pr.json()["presence_status"] == st
+
+    # 7. Real-time WS project room broadcasts + mention notification exclusion
+    with client.websocket_connect(f"/ws?token={dev_data['access_token']}") as dev_ws:
+        dev_ws.send_json({"type": "room:join", "room": f"project:{proj_id}"})
+        dev_ws.send_json({"type": "ping"})
+        for _ in range(5):
+            if dev_ws.receive_json()["type"] == "pong":
+                break
+
+        # Owner uploads file -> Dev receives file:created and notification:new
+        up_f = client.post(
+            f"/api/v1/projects/{proj_id}/files/upload",
+            headers=owner_h,
+            files={"file": ("sync_test.md", b"# Synced\nhello", "text/markdown")},
+            data={"visibility": "project"},
+        )
+        assert up_f.status_code == 201
+        seen_types = set()
+        for _ in range(8):
+            pkt = dev_ws.receive_json()
+            seen_types.add(pkt.get("type"))
+            if "file:created" in seen_types and "notification:new" in seen_types:
+                break
+        assert "file:created" in seen_types
+        assert "notification:new" in seen_types
+
+    # Verify Owner (actor) did NOT receive their own file upload notification, while @rbacdev mention reaches Dev
+    client.post(
+        f"/api/v1/tasks/{t1_id}/comments",
+        headers=owner_h,
+        json={"content": "Please check this @rbacdev"},
+    )
+    owner_notifs = client.get("/api/v1/notifications", headers=owner_h).json()
+    assert not any(n["actor_id"] == owner_data["user"]["id"] for n in owner_notifs)
+    dev_notifs = client.get("/api/v1/notifications", headers=dev_h).json()
+    assert any(n["type"] == "mention" for n in dev_notifs)
+

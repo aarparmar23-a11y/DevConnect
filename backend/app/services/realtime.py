@@ -1,0 +1,94 @@
+import asyncio
+import re
+from typing import Any, Dict, Optional
+
+import anyio
+from sqlalchemy.orm import Session
+
+from app.models.notification import Notification
+from app.models.project import ProjectMember
+from app.models.user import User
+from app.services.websocket import ws_manager
+
+MENTION_RE = re.compile(r"@([a-zA-Z0-9_-]{2,64})")
+
+
+def dispatch_ws(coro_fn, *args) -> None:
+    """Safely dispatch an async WS manager call from either an async loop or a sync thread."""
+    try:
+        loop = asyncio.get_running_loop()
+        loop.create_task(coro_fn(*args))
+        return
+    except RuntimeError:
+        pass
+    try:
+        anyio.from_thread.run(coro_fn, *args)
+    except RuntimeError:
+        pass
+
+
+def broadcast_project_event(
+    project_id: str, event_type: str, data: Optional[Dict[str, Any]] = None
+) -> None:
+    payload: Dict[str, Any] = {
+        "type": event_type,
+        "room": f"project:{project_id}",
+        "project_id": project_id,
+    }
+    if data:
+        payload.update(data)
+    dispatch_ws(ws_manager.broadcast_to_room, f"project:{project_id}", payload)
+
+
+def push_notification_ws(notif: Notification, actor: Optional[User] = None) -> None:
+    payload = {
+        "type": "notification:new",
+        "notification": {
+            "id": notif.id,
+            "user_id": notif.user_id,
+            "workspace_id": notif.workspace_id,
+            "project_id": notif.project_id,
+            "actor_id": notif.actor_id,
+            "actor": (
+                {
+                    "id": actor.id,
+                    "email": actor.email,
+                    "username": actor.username,
+                    "full_name": actor.full_name,
+                    "avatar_url": actor.avatar_url,
+                    "role_title": actor.role_title,
+                    "status_text": actor.status_text,
+                    "presence_status": actor.presence_status,
+                }
+                if actor
+                else None
+            ),
+            "type": notif.type,
+            "title": notif.title,
+            "body": notif.body,
+            "link": notif.link,
+            "is_read": notif.is_read,
+            "created_at": notif.created_at.isoformat() if notif.created_at else None,
+        },
+    }
+    dispatch_ws(ws_manager.send_to_user, notif.user_id, payload)
+
+
+def resolve_mentioned_project_users(
+    db: Session, project_id: str, text: str, exclude_user_id: Optional[str] = None
+) -> list[User]:
+    """Find authorized project members mentioned via @username in text."""
+    usernames = {m.lower() for m in MENTION_RE.findall(text or "")}
+    if not usernames:
+        return []
+    members = (
+        db.query(User)
+        .join(ProjectMember, ProjectMember.user_id == User.id)
+        .filter(
+            ProjectMember.project_id == project_id,
+            User.username.in_(usernames),
+            User.is_active.is_(True),
+        )
+        .all()
+    )
+    return [u for u in members if u.id != exclude_user_id]

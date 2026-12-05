@@ -158,9 +158,10 @@ export function GitHubPage() {
 
   return (
     <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">GitHub Integration</h1>
+          <div className="kicker mb-1">Version Control</div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">GitHub Integration</h1>
           <p className="text-xs text-secondary mt-0.5">
             OAuth tokens are encrypted server-side and never exposed to browser storage.
           </p>
@@ -174,8 +175,8 @@ export function GitHubPage() {
             </Button>
           </div>
         ) : (
-          <Button onClick={handleConnectOAuth} disabled={!status?.oauth_configured}>
-            <GitBranch className="w-4 h-4" />
+          <Button size="sm" onClick={handleConnectOAuth} disabled={!status?.oauth_configured}>
+            <GitBranch className="w-3.5 h-3.5" />
             Connect GitHub Account
           </Button>
         )}
@@ -183,15 +184,15 @@ export function GitHubPage() {
 
       {/* Setup Banner when OAuth env vars are missing */}
       {!status?.oauth_configured && !status?.connected && (
-        <div className="surface-card rounded-xl p-4 border-l-4 border-l-amber-400 space-y-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-            <AlertCircle className="w-4 h-4 text-amber-400" />
+        <div className="surface-card rounded-[3px] p-4 border-l-2 border-l-[var(--warning)] space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+            <AlertCircle className="w-3.5 h-3.5 text-[var(--warning)]" />
             GitHub OAuth Setup Required for Private Repositories
           </div>
           <p className="text-xs text-secondary leading-relaxed">
             {status?.setup_instructions} Required environment variables in <code>.env</code>:
           </p>
-          <pre className="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono text-secondary overflow-x-auto">
+          <pre className="p-2.5 rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono text-secondary overflow-x-auto">
             GITHUB_CLIENT_ID=your_oauth_app_client_id{'\n'}
             GITHUB_CLIENT_SECRET=your_oauth_app_client_secret{'\n'}
             GITHUB_REDIRECT_URI={window.location.origin}/github/callback
@@ -201,8 +202,8 @@ export function GitHubPage() {
 
       {/* Link Repository Form */}
       {projectId && (
-        <div className="surface-card rounded-xl p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-primary">Link a Repository to Project</h2>
+        <div className="surface-card rounded-[3px] p-4 space-y-3">
+          <h2 className="kicker">Link Repository</h2>
           <div className="flex flex-col sm:flex-row gap-2.5">
             {myRepos.length > 0 && (
               <select
@@ -211,7 +212,7 @@ export function GitHubPage() {
                   if (e.target.value) handleLinkRepo(e.target.value);
                 }}
                 defaultValue=""
-                className="sm:w-64 px-3 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                className="sm:w-64 px-3 py-2 text-xs rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
               >
                 <option value="">Pick from your GitHub repos…</option>
                 {myRepos.map((r) => (
@@ -237,8 +238,8 @@ export function GitHubPage() {
                   onChange={(e) => setManualRepoName(e.target.value)}
                 />
               </div>
-              <Button type="submit" loading={linking}>
-                <Link2 className="w-4 h-4" />
+              <Button type="submit" size="sm" loading={linking}>
+                <Link2 className="w-3.5 h-3.5" />
                 Link Repo
               </Button>
             </form>
@@ -249,7 +250,7 @@ export function GitHubPage() {
       {/* Linked Repos + Inspector */}
       {linkedRepos.length === 0 ? (
         <EmptyState
-          icon={<GitBranch className="w-5 h-5" />}
+          icon={<GitBranch className="w-4 h-4" />}
           title="No repositories linked yet"
           description="Link any public GitHub repository (like fastapi/fastapi) or connect your GitHub OAuth app to browse private repositories."
         />
@@ -257,13 +258,11 @@ export function GitHubPage() {
         <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
           {/* Linked Repo Selector */}
           <div className="space-y-2">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted px-1">
-              Linked Repositories
-            </h2>
+            <h2 className="kicker px-1">Linked Repositories</h2>
             {linkedRepos.map((r) => (
               <div
                 key={r.id}
-                className={`p-3 rounded-xl border transition-colors ${
+                className={`p-3 rounded-[3px] border transition-colors ${
                   selectedRepoId === r.id
                     ? 'bg-[var(--bg-active)] border-[var(--accent)]'
                     : 'surface-card hover:border-[var(--border-strong)]'
@@ -276,7 +275,7 @@ export function GitHubPage() {
                     className="text-left min-w-0 flex-1 cursor-pointer"
                   >
                     <div className="text-xs font-semibold text-primary truncate">{r.full_name}</div>
-                    <div className="text-[11px] text-muted mt-0.5">
+                    <div className="text-[10px] font-mono text-muted mt-0.5">
                       branch: {r.default_branch}
                     </div>
                   </button>
@@ -284,7 +283,7 @@ export function GitHubPage() {
                     type="button"
                     onClick={() => handleUnlink(r.id)}
                     aria-label={`Unlink ${r.full_name}`}
-                    className="p-1 rounded text-muted hover:text-rose-400 cursor-pointer"
+                    className="p-1 rounded-[2px] text-muted hover:text-[var(--danger)] cursor-pointer"
                   >
                     <Unlink className="w-3.5 h-3.5" />
                   </button>
@@ -297,13 +296,13 @@ export function GitHubPage() {
           <div className="lg:col-span-3 space-y-4">
             {detailsLoading && <SkeletonList rows={4} />}
             {detailsError && (
-              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400">
+              <div className="p-4 rounded-[3px] border border-[var(--danger)] text-xs text-[var(--danger)]">
                 {detailsError}
               </div>
             )}
 
             {details && !detailsLoading && (
-              <div className="surface-card rounded-xl overflow-hidden">
+              <div className="surface-card rounded-[3px] overflow-hidden">
                 <div className="p-4 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">

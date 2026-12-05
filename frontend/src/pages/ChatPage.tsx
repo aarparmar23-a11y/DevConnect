@@ -21,7 +21,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
 import { useToast } from '../contexts/ToastContext';
-import { Channel, DMThread, FileItem, Message } from '../types';
+import { Channel, DMThread, FileItem, Message, Project } from '../types';
 import { Avatar, Badge, Button, Input, Modal } from '../components/ui/Primitives';
 
 const QUICK_EMOJIS = ['🚀', '👍', '🔥', '👀', '✅', '❤️'];
@@ -40,9 +40,10 @@ export function ChatPage() {
   const { projectId, threadId } = useParams<{ projectId?: string; threadId?: string }>();
   const { user } = useAuth();
   const { activeWorkspace, members } = useWorkspace();
-  const { onlineUserIds, sendEvent, joinRoom, leaveRoom, subscribe } = useWS();
+  const { getUserPresence, sendEvent, joinRoom, leaveRoom, subscribe } = useWS();
   const { pushToast } = useToast();
 
+  const [project, setProject] = useState<Project | null>(null);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [dms, setDms] = useState<DMThread[]>([]);
   const [activeMode, setActiveMode] = useState<'channel' | 'dm'>('channel');
@@ -72,6 +73,11 @@ export function ChatPage() {
   const typingTimerRef = useRef<number | null>(null);
   const messageCacheRef = useRef<Record<string, { items: OptimisticMessage[]; hasMore: boolean }>>({});
 
+  const perms = new Set(project?.current_user_permissions || []);
+  const canSendMessages = !projectId || activeMode === 'dm' || perms.has('send_messages');
+  const canEditOwnMessages = !projectId || activeMode === 'dm' || perms.has('edit_own_messages');
+  const canDeleteAnyMessage = projectId ? perms.has('delete_messages') : false;
+
   const activeRoomKey = activeId ? `${activeMode}:${activeId}` : null;
   const activeChannel = activeMode === 'channel' ? channels.find((c) => c.id === activeId) : null;
   const activeDm = activeMode === 'dm' ? dms.find((d) => d.id === activeId) : null;
@@ -91,12 +97,16 @@ export function ChatPage() {
     setActiveId(null);
     Promise.all([
       projectId
+        ? apiFetch<Project>(`/projects/${projectId}`, { signal: controller.signal })
+        : Promise.resolve(null),
+      projectId
         ? apiFetch<Channel[]>(`/projects/${projectId}/channels`, { signal: controller.signal })
         : Promise.resolve([] as Channel[]),
       apiFetch<DMThread[]>(`/workspaces/${activeWorkspace.id}/dms`, { signal: controller.signal }),
     ])
-      .then(([chs, dmList]) => {
+      .then(([proj, chs, dmList]) => {
         if (cancelled) return;
+        setProject(proj);
         setChannels(chs);
         setDms(dmList);
         if (threadId) {
@@ -192,6 +202,22 @@ export function ChatPage() {
       leaveRoom(room);
     };
   }, [activeId, activeMode, joinRoom, leaveRoom]);
+
+  // Keep project permissions synced in real time when roles change
+  useEffect(() => {
+    if (!projectId) return;
+    const projRoom = `project:${projectId}`;
+    joinRoom(projRoom);
+    const unsub = subscribe((ev) => {
+      if (ev.room === projRoom && (ev.type === 'role:updated' || ev.type === 'member:updated')) {
+        apiFetch<Project>(`/projects/${projectId}`).then(setProject).catch(() => {});
+      }
+    });
+    return () => {
+      unsub();
+      leaveRoom(projRoom);
+    };
+  }, [projectId, joinRoom, leaveRoom, subscribe]);
 
   const handleLoadOlder = async () => {
     if (!activeId || !hasMore || loadingOlder || messages.length === 0) return;
@@ -527,10 +553,10 @@ export function ChatPage() {
                     setActiveMode('channel');
                     setActiveId(ch.id);
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-sm cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] text-[13px] cursor-pointer border-l-2 ${
                     selected
-                      ? 'bg-[var(--bg-active)] text-primary font-medium'
-                      : 'text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+                      ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                      : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   <span className="flex items-center gap-1.5 truncate">
@@ -538,7 +564,7 @@ export function ChatPage() {
                     <span className="truncate">{ch.name}</span>
                   </span>
                   {ch.unread_count > 0 && !selected && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[var(--accent)] text-white">
+                    <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-[2px] bg-[var(--accent)] text-[var(--accent-text)] tabular-nums">
                       {ch.unread_count}
                     </span>
                   )}
@@ -554,7 +580,7 @@ export function ChatPage() {
             <div className="space-y-0.5">
               {dms.map((dm) => {
                 const selected = activeMode === 'dm' && activeId === dm.id;
-                const isOnline = onlineUserIds.has(dm.other_user.id);
+                const dmPresence = getUserPresence(dm.other_user.id, dm.other_user.presence_status);
                 return (
                   <button
                     key={dm.id}
@@ -563,10 +589,10 @@ export function ChatPage() {
                       setActiveMode('dm');
                       setActiveId(dm.id);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-sm cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] text-[13px] cursor-pointer border-l-2 ${
                       selected
-                        ? 'bg-[var(--bg-active)] text-primary font-medium'
-                        : 'text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+                        ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                        : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -574,12 +600,12 @@ export function ChatPage() {
                         name={dm.other_user.full_name}
                         avatarUrl={dm.other_user.avatar_url}
                         size="xs"
-                        presence={isOnline ? 'online' : 'offline'}
+                        presence={dmPresence}
                       />
                       <span className="truncate text-xs">{dm.other_user.full_name}</span>
                     </span>
                     {dm.unread_count > 0 && !selected && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white">
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-[2px] bg-[var(--accent)] text-[var(--accent-text)] tabular-nums">
                         {dm.unread_count}
                       </span>
                     )}
@@ -611,7 +637,7 @@ export function ChatPage() {
                 <Avatar
                   name={activeDm.other_user.full_name}
                   size="xs"
-                  presence={onlineUserIds.has(activeDm.other_user.id) ? 'online' : 'offline'}
+                  presence={getUserPresence(activeDm.other_user.id, activeDm.other_user.presence_status)}
                 />
                 <span className="font-semibold text-sm text-primary">
                   {activeDm.other_user.full_name}
@@ -673,7 +699,7 @@ export function ChatPage() {
                 <Avatar
                   name={m.sender.full_name}
                   avatarUrl={m.sender.avatar_url}
-                  presence={onlineUserIds.has(m.sender_id) ? 'online' : 'offline'}
+                  presence={getUserPresence(m.sender_id, m.sender.presence_status)}
                 />
                 <div className="flex-1 min-w-0">
                   {m.reply_preview && (
@@ -818,28 +844,28 @@ export function ChatPage() {
                     >
                       <CornerUpLeft className="w-3.5 h-3.5" />
                     </button>
-                    {isOwn && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingMsg(m);
-                            setEditContent(m.content);
-                          }}
-                          aria-label="Edit message"
-                          className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-secondary cursor-pointer"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMsg(m.id)}
-                          aria-label="Delete message"
-                          className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
+                    {isOwn && canEditOwnMessages && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMsg(m);
+                          setEditContent(m.content);
+                        }}
+                        aria-label="Edit message"
+                        className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-secondary cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {((isOwn && canEditOwnMessages) || canDeleteAnyMessage) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteMsg(m.id)}
+                        aria-label="Delete message"
+                        className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     )}
                   </div>
                 )}
@@ -897,7 +923,7 @@ export function ChatPage() {
 
           <form
             onSubmit={handleSend}
-            className="flex items-center gap-2 p-2 rounded-xl surface-card"
+            className="flex items-center gap-2 p-2 rounded-[3px] surface-card"
           >
             <input
               ref={fileInputRef}
@@ -907,27 +933,31 @@ export function ChatPage() {
             />
             <button
               type="button"
+              disabled={!canSendMessages}
               onClick={() => fileInputRef.current?.click()}
               aria-label="Attach file"
-              className="p-2 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+              className="p-2 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
               <Paperclip className="w-4 h-4" />
             </button>
             <input
               type="text"
+              disabled={!canSendMessages}
               value={draft}
               onChange={(e) => handleTyping(e.target.value)}
               placeholder={
-                activeChannel
-                  ? `Message #${activeChannel.name}`
+                !canSendMessages
+                  ? 'Read-only access in this channel'
+                  : activeChannel
+                  ? `Message #${activeChannel.name} (use @username to mention)`
                   : activeDm
                   ? `Message @${activeDm.other_user.username}`
                   : 'Select a channel...'
               }
               aria-label="Message input"
-              className="flex-1 bg-transparent text-sm text-primary placeholder:text-muted focus:outline-none"
+              className="flex-1 bg-transparent text-sm text-primary placeholder:text-muted focus:outline-none disabled:opacity-50"
             />
-            <Button type="submit" size="sm" disabled={!activeId}>
+            <Button type="submit" size="sm" disabled={!activeId || !canSendMessages}>
               <Send className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Send</span>
             </Button>
@@ -943,7 +973,9 @@ export function ChatPage() {
           </div>
           <div className="flex-1 overflow-y-auto p-2.5 space-y-2 scroll-region">
             {members.map((m) => {
-              const online = onlineUserIds.has(m.user_id);
+              const st = getUserPresence(m.user_id, m.user.presence_status);
+              const statusLabel =
+                st === 'dnd' ? 'Do Not Disturb' : st.charAt(0).toUpperCase() + st.slice(1);
               return (
                 <div
                   key={m.id}
@@ -954,15 +986,13 @@ export function ChatPage() {
                       name={m.user.full_name}
                       avatarUrl={m.user.avatar_url}
                       size="sm"
-                      presence={online ? 'online' : 'offline'}
+                      presence={st}
                     />
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-primary truncate">
                         {m.user.full_name}
                       </div>
-                      <div className="text-[10px] text-muted truncate">
-                        {online ? 'Online' : 'Offline'}
-                      </div>
+                      <div className="text-[10px] text-muted truncate">{statusLabel}</div>
                     </div>
                   </div>
                   {m.user_id !== user?.id && (

@@ -1,17 +1,31 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   Calendar,
+  Check,
+  Edit3,
+  Eye,
   MessageSquare,
+  MoreVertical,
   Plus,
   Search,
   Tag,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
-import { useWorkspace } from '../contexts/WorkspaceContext';
+import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { TaskComment, TaskItem, TaskLabel, TaskPriority, TaskStatus } from '../types';
+import { useWS } from '../contexts/WebSocketContext';
+import {
+  Project,
+  ProjectMember,
+  TaskComment,
+  TaskItem,
+  TaskLabel,
+  TaskPriority,
+  TaskStatus,
+} from '../types';
 import {
   Avatar,
   Badge,
@@ -26,7 +40,7 @@ const COLUMNS: { id: TaskStatus; label: string; dot: string }[] = [
   { id: 'backlog', label: 'Backlog', dot: 'bg-slate-400' },
   { id: 'todo', label: 'To Do', dot: 'bg-sky-400' },
   { id: 'in_progress', label: 'In Progress', dot: 'bg-amber-400' },
-  { id: 'review', label: 'Review', dot: 'bg-purple-400' },
+  { id: 'review', label: 'Review', dot: 'bg-violet-400' },
   { id: 'done', label: 'Done', dot: 'bg-emerald-400' },
 ];
 
@@ -37,18 +51,33 @@ const PRIORITY_TONE: Record<TaskPriority, 'neutral' | 'accent' | 'warning' | 'da
   urgent: 'danger',
 };
 
+const PRIORITIES: { id: TaskPriority; label: string }[] = [
+  { id: 'urgent', label: 'Urgent' },
+  { id: 'high', label: 'High' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'low', label: 'Low' },
+];
+
 export function KanbanPage() {
   const { projectId } = useParams<{ projectId: string }>();
-  const { members } = useWorkspace();
+  const { user } = useAuth();
   const { pushToast } = useToast();
+  const { joinRoom, leaveRoom, subscribe, connected, getUserPresence } = useWS();
 
+  const [project, setProject] = useState<Project | null>(null);
+  const [projMembers, setProjMembers] = useState<ProjectMember[]>([]);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [labels, setLabels] = useState<TaskLabel[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
+  const [labelFilter, setLabelFilter] = useState('');
 
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [openMenuTaskId, setOpenMenuTaskId] = useState<string | null>(null);
+  const [menuSection, setMenuSection] = useState<
+    'main' | 'priority' | 'assignee' | 'status' | 'labels'
+  >('main');
 
   // New Task Modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -61,10 +90,12 @@ export function KanbanPage() {
   const [newLabels, setNewLabels] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
 
-  // Detail Modal
-  const [activeTask, setActiveTask] = useState<TaskItem | null>(null);
+  // View Description vs Edit Modal
+  const [viewTask, setViewTask] = useState<TaskItem | null>(null);
+  const [editTask, setEditTask] = useState<TaskItem | null>(null);
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [commentText, setCommentText] = useState('');
+
   const [detailTitle, setDetailTitle] = useState('');
   const [detailDesc, setDetailDesc] = useState('');
   const [detailStatus, setDetailStatus] = useState<TaskStatus>('backlog');
@@ -72,15 +103,38 @@ export function KanbanPage() {
   const [detailAssignee, setDetailAssignee] = useState('');
   const [detailDue, setDetailDue] = useState('');
   const [detailLabels, setDetailLabels] = useState<string[]>([]);
+  const [savingEdit, setSavingEdit] = useState(false);
 
-  const loadBoard = async () => {
+  const perms = new Set(project?.current_user_permissions || []);
+  const canCreateTasks = perms.has('create_tasks');
+  const canChangeStatus = perms.has('change_task_status');
+  const canAssignTasks = perms.has('assign_tasks');
+  const canEditAll = perms.has('edit_all_tasks');
+  const canEditOwn = perms.has('edit_own_tasks');
+  const canDeleteTasks = perms.has('delete_tasks');
+  const canManageLabels = perms.has('manage_labels');
+  const canComment = perms.has('comment_on_tasks');
+
+  const canEditTask = (t: TaskItem) =>
+    canEditAll || (canEditOwn && (t.reporter_id === user?.id || t.assignee_id === user?.id));
+
+  const labelColorMap: Record<string, string> = {};
+  for (const lb of labels) {
+    labelColorMap[lb.name.toLowerCase()] = lb.color;
+  }
+
+  const loadBoard = useCallback(async () => {
     if (!projectId) return;
     setLoading(true);
     try {
-      const [tList, lList] = await Promise.all([
+      const [proj, mList, tList, lList] = await Promise.all([
+        apiFetch<Project>(`/projects/${projectId}`),
+        apiFetch<ProjectMember[]>(`/projects/${projectId}/members`),
         apiFetch<TaskItem[]>(`/projects/${projectId}/tasks`),
         apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`),
       ]);
+      setProject(proj);
+      setProjMembers(mList);
       setTasks(tList);
       setLabels(lList);
     } catch (err: any) {
@@ -88,21 +142,84 @@ export function KanbanPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, [projectId, pushToast]);
 
   useEffect(() => {
     loadBoard();
-  }, [projectId]);
+  }, [loadBoard]);
 
-  const openTaskDetail = async (t: TaskItem) => {
-    setActiveTask(t);
-    setDetailTitle(t.title);
-    setDetailDesc(t.description || '');
-    setDetailStatus(t.status);
-    setDetailPriority(t.priority);
-    setDetailAssignee(t.assignee_id || '');
-    setDetailDue(t.due_date ? t.due_date.slice(0, 10) : '');
-    setDetailLabels(t.labels || []);
+  // Real-time project synchronization
+  useEffect(() => {
+    if (!projectId) return;
+    const room = `project:${projectId}`;
+    joinRoom(room);
+
+    const unsub = subscribe((ev) => {
+      if (ev.room && ev.room !== room) return;
+      if (ev.type === 'task:created' && ev.task) {
+        setTasks((prev) =>
+          prev.some((t) => t.id === ev.task.id) ? prev : [ev.task, ...prev]
+        );
+      } else if (ev.type === 'task:updated' && ev.task) {
+        setTasks((prev) => prev.map((t) => (t.id === ev.task.id ? ev.task : t)));
+        setViewTask((prev) => (prev && prev.id === ev.task.id ? ev.task : prev));
+        setEditTask((prev) => (prev && prev.id === ev.task.id ? ev.task : prev));
+      } else if (ev.type === 'task:deleted' && ev.task_id) {
+        setTasks((prev) => prev.filter((t) => t.id !== ev.task_id));
+        setViewTask((prev) => (prev && prev.id === ev.task_id ? null : prev));
+        setEditTask((prev) => (prev && prev.id === ev.task_id ? null : prev));
+      } else if (ev.type === 'label:created' && ev.label) {
+        setLabels((prev) =>
+          prev.some((lb) => lb.id === ev.label.id) ? prev : [...prev, ev.label]
+        );
+      } else if (ev.type === 'label:updated' && ev.label) {
+        setLabels((prev) => prev.map((lb) => (lb.id === ev.label.id ? ev.label : lb)));
+        if (ev.old_name && ev.old_name !== ev.label.name) {
+          setTasks((prev) =>
+            prev.map((t) => ({
+              ...t,
+              labels: t.labels.map((n) =>
+                n.toLowerCase() === ev.old_name!.toLowerCase() ? ev.label.name : n
+              ),
+            }))
+          );
+        }
+      } else if (ev.type === 'label:deleted' && ev.label_id) {
+        setLabels((prev) => prev.filter((lb) => lb.id !== ev.label_id));
+      } else if (
+        ev.type === 'role:updated' ||
+        ev.type === 'member:added' ||
+        ev.type === 'member:updated' ||
+        ev.type === 'member:removed'
+      ) {
+        apiFetch<Project>(`/projects/${projectId}`).then(setProject).catch(() => {});
+        apiFetch<ProjectMember[]>(`/projects/${projectId}/members`).then(setProjMembers).catch(() => {});
+      }
+    });
+
+    return () => {
+      unsub();
+      leaveRoom(room);
+    };
+  }, [projectId, joinRoom, leaveRoom, subscribe]);
+
+  // Fallback refresh when reconnecting after network drop
+  useEffect(() => {
+    if (connected && projectId) {
+      apiFetch<TaskItem[]>(`/projects/${projectId}/tasks`).then(setTasks).catch(() => {});
+      apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`).then(setLabels).catch(() => {});
+    }
+  }, [connected, projectId]);
+
+  useEffect(() => {
+    const closeMenu = () => setOpenMenuTaskId(null);
+    window.addEventListener('click', closeMenu);
+    return () => window.removeEventListener('click', closeMenu);
+  }, []);
+
+  const openViewTask = async (t: TaskItem) => {
+    setViewTask(t);
+    setCommentText('');
     try {
       const list = await apiFetch<TaskComment[]>(`/tasks/${t.id}/comments`);
       setComments(list);
@@ -111,23 +228,43 @@ export function KanbanPage() {
     }
   };
 
-  const handleMoveTask = async (taskId: string, targetStatus: TaskStatus) => {
-    const existing = tasks.find((t) => t.id === taskId);
-    if (!existing || existing.status === targetStatus) return;
+  const openEditTask = (t: TaskItem) => {
+    setEditTask(t);
+    setDetailTitle(t.title);
+    setDetailDesc(t.description || '');
+    setDetailStatus(t.status);
+    setDetailPriority(t.priority);
+    setDetailAssignee(t.assignee_id || '');
+    setDetailDue(t.due_date ? t.due_date.slice(0, 10) : '');
+    setDetailLabels(t.labels || []);
+  };
 
-    setTasks((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: targetStatus } : t))
-    );
+  const patchTask = async (taskId: string, body: Record<string, unknown>, successMsg?: string) => {
     try {
       const updated = await apiFetch<TaskItem>(`/tasks/${taskId}`, {
         method: 'PATCH',
-        body: JSON.stringify({ status: targetStatus }),
+        body: JSON.stringify(body),
       });
       setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      if (viewTask?.id === updated.id) setViewTask(updated);
+      if (successMsg) pushToast(successMsg, 'success');
+      return updated;
     } catch (err: any) {
-      pushToast(err.message || 'Failed to move task', 'error');
-      loadBoard();
+      pushToast(err.message || 'Failed to update task', 'error');
+      return null;
     }
+  };
+
+  const handleMoveTask = async (taskId: string, targetStatus: TaskStatus) => {
+    const existing = tasks.find((t) => t.id === taskId);
+    if (!existing || existing.status === targetStatus) return;
+    if (!canChangeStatus) {
+      pushToast('Your role does not permit changing task status', 'error');
+      return;
+    }
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: targetStatus } : t)));
+    const ok = await patchTask(taskId, { status: targetStatus });
+    if (!ok) loadBoard();
   };
 
   const handleCreateTask = async (e: React.FormEvent) => {
@@ -147,7 +284,9 @@ export function KanbanPage() {
           labels: newLabels,
         }),
       });
-      setTasks((prev) => [created, ...prev]);
+      setTasks((prev) =>
+        prev.some((t) => t.id === created.id) ? prev : [created, ...prev]
+      );
       setCreateOpen(false);
       setNewTitle('');
       setNewDesc('');
@@ -161,36 +300,34 @@ export function KanbanPage() {
     }
   };
 
-  const handleSaveDetail = async (e: React.FormEvent) => {
+  const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeTask) return;
-    try {
-      const updated = await apiFetch<TaskItem>(`/tasks/${activeTask.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          title: detailTitle,
-          description: detailDesc,
-          status: detailStatus,
-          priority: detailPriority,
-          assignee_id: detailAssignee || null,
-          due_date: detailDue ? new Date(detailDue).toISOString() : null,
-          labels: detailLabels,
-        }),
-      });
-      setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-      setActiveTask(updated);
-      pushToast('Task updated', 'success');
-    } catch (err: any) {
-      pushToast(err.message || 'Failed to update task', 'error');
-    }
+    if (!editTask) return;
+    setSavingEdit(true);
+    const updated = await patchTask(
+      editTask.id,
+      {
+        title: detailTitle,
+        description: detailDesc,
+        status: detailStatus,
+        priority: detailPriority,
+        assignee_id: detailAssignee || null,
+        due_date: detailDue ? new Date(detailDue).toISOString() : null,
+        labels: detailLabels,
+      },
+      'Task updated'
+    );
+    setSavingEdit(false);
+    if (updated) setEditTask(null);
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    if (!window.confirm('Delete this task?')) return;
+    if (!window.confirm('Delete this task permanently?')) return;
     try {
       await apiFetch(`/tasks/${taskId}`, { method: 'DELETE' });
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
-      setActiveTask(null);
+      if (viewTask?.id === taskId) setViewTask(null);
+      if (editTask?.id === taskId) setEditTask(null);
       pushToast('Task deleted', 'success');
     } catch (err: any) {
       pushToast(err.message || 'Failed to delete task', 'error');
@@ -199,16 +336,16 @@ export function KanbanPage() {
 
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeTask || !commentText.trim()) return;
+    if (!viewTask || !commentText.trim()) return;
     try {
-      const c = await apiFetch<TaskComment>(`/tasks/${activeTask.id}/comments`, {
+      const c = await apiFetch<TaskComment>(`/tasks/${viewTask.id}/comments`, {
         method: 'POST',
         body: JSON.stringify({ content: commentText }),
       });
       setComments((prev) => [...prev, c]);
       setTasks((prev) =>
         prev.map((t) =>
-          t.id === activeTask.id ? { ...t, comment_count: t.comment_count + 1 } : t
+          t.id === viewTask.id ? { ...t, comment_count: t.comment_count + 1 } : t
         )
       );
       setCommentText('');
@@ -219,7 +356,19 @@ export function KanbanPage() {
 
   const filteredTasks = tasks.filter((t) => {
     if (priorityFilter && t.priority !== priorityFilter) return false;
-    if (search.trim() && !t.title.toLowerCase().includes(search.toLowerCase())) return false;
+    if (
+      labelFilter &&
+      !t.labels.some((lb) => lb.toLowerCase() === labelFilter.toLowerCase())
+    ) {
+      return false;
+    }
+    if (
+      search.trim() &&
+      !t.title.toLowerCase().includes(search.toLowerCase()) &&
+      !(t.description || '').toLowerCase().includes(search.toLowerCase())
+    ) {
+      return false;
+    }
     return true;
   });
 
@@ -234,11 +383,24 @@ export function KanbanPage() {
   return (
     <div className="h-full flex flex-col p-5 md:p-6 gap-4 overflow-hidden">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 shrink-0 pb-3 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">Kanban Board</h1>
+          <div className="flex items-center gap-2 mb-1">
+            <span className="kicker">Execution</span>
+            {project?.current_user_role_name && (
+              <span
+                className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-[2px] border bg-[var(--bg-elevated)] text-secondary"
+                style={{
+                  borderColor: project.current_user_role_color || undefined,
+                }}
+              >
+                {project.current_user_role_name}
+              </span>
+            )}
+          </div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">Kanban Board</h1>
           <p className="text-xs text-secondary mt-0.5">
-            Drag cards across columns or open any task to reassign, label, and comment.
+            Live collaborative board — drag tasks across stages or use the card menu.
           </p>
         </div>
 
@@ -251,30 +413,50 @@ export function KanbanPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter tasks..."
               aria-label="Filter tasks"
-              className="pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
+              className="pl-8 pr-3 py-1.5 text-xs rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-primary"
             />
           </div>
+
           <select
             aria-label="Filter by priority"
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
+            className="px-2.5 py-1.5 text-xs rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
           >
             <option value="">All priorities</option>
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            {PRIORITIES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
           </select>
-          <Button
-            onClick={() => {
-              setNewStatus('todo');
-              setCreateOpen(true);
-            }}
+
+          <select
+            aria-label="Filter by label"
+            value={labelFilter}
+            onChange={(e) => setLabelFilter(e.target.value)}
+            className="px-2.5 py-1.5 text-xs rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
           >
-            <Plus className="w-4 h-4" />
-            New Task
-          </Button>
+            <option value="">All labels</option>
+            {labels.map((lb) => (
+              <option key={lb.id} value={lb.name}>
+                {lb.name}
+              </option>
+            ))}
+          </select>
+
+          {canCreateTasks && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setNewStatus('todo');
+                setCreateOpen(true);
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              New Task
+            </Button>
+          )}
         </div>
       </div>
 
@@ -282,102 +464,359 @@ export function KanbanPage() {
         <SkeletonList rows={5} />
       ) : (
         <div className="flex-1 min-h-0 overflow-x-auto pb-2">
-          <div className="grid grid-cols-5 gap-3.5 min-w-[1040px] h-full">
+          <div className="grid grid-cols-5 min-w-[1140px] h-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-x divide-[var(--border-subtle)] rounded-[3px]">
             {COLUMNS.map((col) => {
               const colTasks = filteredTasks.filter((t) => t.status === col.id);
               return (
                 <section
                   key={col.id}
-                  onDragOver={(e) => e.preventDefault()}
+                  onDragOver={(e) => {
+                    if (canChangeStatus) e.preventDefault();
+                  }}
                   onDrop={() => {
-                    if (dragTaskId) {
+                    if (dragTaskId && canChangeStatus) {
                       handleMoveTask(dragTaskId, col.id);
                       setDragTaskId(null);
                     }
                   }}
-                  className="flex flex-col rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] min-h-[380px] max-h-full"
+                  className="flex flex-col min-h-[380px] max-h-full"
                 >
-                  <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+                  <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${col.dot}`} />
-                      <h2 className="text-xs font-semibold text-primary">{col.label}</h2>
-                      <span className="text-[11px] text-muted">{colTasks.length}</span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${col.dot}`} />
+                      <h2 className="kicker text-primary">{col.label}</h2>
+                      <span className="text-[10px] font-mono text-muted tabular-nums">
+                        {String(colTasks.length).padStart(2, '0')}
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewStatus(col.id);
-                        setCreateOpen(true);
-                      }}
-                      aria-label={`Add task to ${col.label}`}
-                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
+                    {canCreateTasks && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewStatus(col.id);
+                          setCreateOpen(true);
+                        }}
+                        aria-label={`Add task to ${col.label}`}
+                        className="p-1 rounded-[2px] hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 scroll-region">
-                    {colTasks.map((t) => (
-                      <div
-                        key={t.id}
-                        draggable
-                        onDragStart={() => setDragTaskId(t.id)}
-                        onDragEnd={() => setDragTaskId(null)}
-                        className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors space-y-2.5 cursor-grab active:cursor-grabbing"
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => openTaskDetail(t)}
-                            className="text-left text-xs font-semibold text-primary hover:text-[var(--accent)] leading-snug cursor-pointer"
-                          >
-                            {t.title}
-                          </button>
-                          <Badge tone={PRIORITY_TONE[t.priority]} className="capitalize shrink-0">
-                            {t.priority}
-                          </Badge>
-                        </div>
+                  <div className="flex-1 overflow-y-auto p-2.5 space-y-2 scroll-region bg-[var(--bg-canvas)]">
+                    {colTasks.map((t) => {
+                      const menuOpen = openMenuTaskId === t.id;
+                      const editable = canEditTask(t);
+                      const canLabelTask = canManageLabels || editable;
 
-                        {t.labels.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {t.labels.map((lb) => (
-                              <span
-                                key={lb}
-                                className="px-1.5 py-0.5 text-[10px] rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-secondary"
+                      return (
+                        <div
+                          key={t.id}
+                          draggable={canChangeStatus}
+                          onDragStart={() => canChangeStatus && setDragTaskId(t.id)}
+                          onDragEnd={() => setDragTaskId(null)}
+                          className={`relative p-3 rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors space-y-2 ${
+                            canChangeStatus ? 'cursor-grab active:cursor-grabbing' : ''
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => openViewTask(t)}
+                              className="text-left text-xs font-semibold text-primary hover:text-[var(--accent)] leading-snug cursor-pointer flex-1 min-w-0"
+                            >
+                              {t.title}
+                            </button>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <Badge tone={PRIORITY_TONE[t.priority]} className="uppercase">
+                                {t.priority}
+                              </Badge>
+
+                              <div
+                                className="relative"
+                                onClick={(e) => e.stopPropagation()}
                               >
-                                {lb}
-                              </span>
-                            ))}
-                          </div>
-                        )}
+                                <button
+                                  type="button"
+                                  aria-label={`Actions for ${t.title}`}
+                                  onClick={() => {
+                                    setOpenMenuTaskId(menuOpen ? null : t.id);
+                                    setMenuSection('main');
+                                  }}
+                                  className="p-1 rounded-[2px] text-muted hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                >
+                                  <MoreVertical className="w-3.5 h-3.5" />
+                                </button>
 
-                        <div className="flex items-center justify-between pt-1 text-[11px] text-muted">
-                          <div className="flex items-center gap-2">
-                            {t.due_date && (
-                              <span className="inline-flex items-center gap-1">
-                                <Calendar className="w-3 h-3" />
-                                {new Date(t.due_date).toLocaleDateString()}
-                              </span>
-                            )}
-                            {t.comment_count > 0 && (
-                              <span className="inline-flex items-center gap-1">
-                                <MessageSquare className="w-3 h-3" />
-                                {t.comment_count}
-                              </span>
+                                {menuOpen && (
+                                  <div
+                                    role="menu"
+                                    className="absolute right-0 top-full mt-1 w-44 surface-elevated border border-[var(--border-strong)] rounded-[4px] shadow-2xl p-1 z-30 text-xs"
+                                  >
+                                    {menuSection === 'main' && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuTaskId(null);
+                                            openViewTask(t);
+                                          }}
+                                          className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                        >
+                                          <Eye className="w-3.5 h-3.5" />
+                                          View Description
+                                        </button>
+                                        {editable && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenMenuTaskId(null);
+                                              openEditTask(t);
+                                            }}
+                                            className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                          >
+                                            <Edit3 className="w-3.5 h-3.5" />
+                                            Edit Task
+                                          </button>
+                                        )}
+                                        {editable && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setMenuSection('priority')}
+                                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                          >
+                                            <span>Change Priority</span>
+                                            <span className="text-[10px] text-muted">›</span>
+                                          </button>
+                                        )}
+                                        {canAssignTasks && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setMenuSection('assignee')}
+                                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                          >
+                                            <span className="inline-flex items-center gap-2">
+                                              <UserCheck className="w-3.5 h-3.5" />
+                                              Change Assignee
+                                            </span>
+                                            <span className="text-[10px] text-muted">›</span>
+                                          </button>
+                                        )}
+                                        {canChangeStatus && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setMenuSection('status')}
+                                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                          >
+                                            <span>Change Status</span>
+                                            <span className="text-[10px] text-muted">›</span>
+                                          </button>
+                                        )}
+                                        {canLabelTask && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setMenuSection('labels')}
+                                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                          >
+                                            <span className="inline-flex items-center gap-2">
+                                              <Tag className="w-3.5 h-3.5" />
+                                              Manage Labels
+                                            </span>
+                                            <span className="text-[10px] text-muted">›</span>
+                                          </button>
+                                        )}
+                                        {canDeleteTasks && (
+                                          <>
+                                            <div className="border-t border-[var(--border-subtle)] my-1" />
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOpenMenuTaskId(null);
+                                                handleDeleteTask(t.id);
+                                              }}
+                                              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                              Delete Task
+                                            </button>
+                                          </>
+                                        )}
+                                      </>
+                                    )}
+
+                                    {menuSection !== 'main' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setMenuSection('main')}
+                                        className="w-full text-left px-2.5 py-1 text-[11px] font-medium text-muted hover:text-primary border-b border-[var(--border-subtle)] mb-1 cursor-pointer"
+                                      >
+                                        ← Back
+                                      </button>
+                                    )}
+
+                                    {menuSection === 'priority' &&
+                                      PRIORITIES.map((p) => (
+                                        <button
+                                          key={p.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuTaskId(null);
+                                            patchTask(t.id, { priority: p.id });
+                                          }}
+                                          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                        >
+                                          <span>{p.label}</span>
+                                          {t.priority === p.id && <Check className="w-3 h-3 text-[var(--accent)]" />}
+                                        </button>
+                                      ))}
+
+                                    {menuSection === 'status' &&
+                                      COLUMNS.map((c) => (
+                                        <button
+                                          key={c.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuTaskId(null);
+                                            handleMoveTask(t.id, c.id);
+                                          }}
+                                          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                        >
+                                          <span>{c.label}</span>
+                                          {t.status === c.id && <Check className="w-3 h-3 text-[var(--accent)]" />}
+                                        </button>
+                                      ))}
+
+                                    {menuSection === 'assignee' && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setOpenMenuTaskId(null);
+                                            patchTask(t.id, { assignee_id: null });
+                                          }}
+                                          className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                        >
+                                          <span>Unassigned</span>
+                                          {!t.assignee_id && <Check className="w-3 h-3 text-[var(--accent)]" />}
+                                        </button>
+                                        {projMembers.map((m) => (
+                                          <button
+                                            key={m.user_id}
+                                            type="button"
+                                            onClick={() => {
+                                              setOpenMenuTaskId(null);
+                                              patchTask(t.id, { assignee_id: m.user_id });
+                                            }}
+                                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                          >
+                                            <span className="truncate">{m.user.full_name}</span>
+                                            {t.assignee_id === m.user_id && (
+                                              <Check className="w-3 h-3 text-[var(--accent)]" />
+                                            )}
+                                          </button>
+                                        ))}
+                                      </>
+                                    )}
+
+                                    {menuSection === 'labels' &&
+                                      labels.map((lb) => {
+                                        const active = t.labels.includes(lb.name);
+                                        return (
+                                          <button
+                                            key={lb.id}
+                                            type="button"
+                                            onClick={() => {
+                                              const nextLabels = active
+                                                ? t.labels.filter((x) => x !== lb.name)
+                                                : [...t.labels, lb.name];
+                                              patchTask(t.id, { labels: nextLabels });
+                                            }}
+                                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                          >
+                                            <span className="flex items-center gap-2 truncate">
+                                              <span
+                                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                                style={{ backgroundColor: lb.color }}
+                                              />
+                                              <span className="truncate">{lb.name}</span>
+                                            </span>
+                                            {active && <Check className="w-3 h-3 text-[var(--accent)]" />}
+                                          </button>
+                                        );
+                                      })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Compact description preview */}
+                          {t.description && (
+                            <p className="text-[11px] text-secondary line-clamp-2 leading-relaxed">
+                              {t.description}
+                            </p>
+                          )}
+
+                          {/* Colored project labels */}
+                          {t.labels.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {t.labels.map((lb) => {
+                                const color = labelColorMap[lb.toLowerCase()] || '#7c3aed';
+                                return (
+                                  <span
+                                    key={lb}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded border"
+                                    style={{
+                                      borderColor: `${color}55`,
+                                      backgroundColor: `${color}18`,
+                                      color,
+                                    }}
+                                  >
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full"
+                                      style={{ backgroundColor: color }}
+                                    />
+                                    {lb}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          <div className="flex items-center justify-between pt-1 text-[11px] text-muted">
+                            <div className="flex items-center gap-2">
+                              {t.due_date && (
+                                <span className="inline-flex items-center gap-1">
+                                  <Calendar className="w-3 h-3" />
+                                  {new Date(t.due_date).toLocaleDateString()}
+                                </span>
+                              )}
+                              {t.comment_count > 0 && (
+                                <span className="inline-flex items-center gap-1">
+                                  <MessageSquare className="w-3 h-3" />
+                                  {t.comment_count}
+                                </span>
+                              )}
+                            </div>
+                            {t.assignee ? (
+                              <Avatar
+                                name={t.assignee.full_name}
+                                avatarUrl={t.assignee.avatar_url}
+                                size="xs"
+                                presence={getUserPresence(
+                                  t.assignee.id,
+                                  t.assignee.presence_status
+                                )}
+                              />
+                            ) : (
+                              <span className="text-[10px]">Unassigned</span>
                             )}
                           </div>
-                          {t.assignee ? (
-                            <Avatar
-                              name={t.assignee.full_name}
-                              avatarUrl={t.assignee.avatar_url}
-                              size="xs"
-                            />
-                          ) : (
-                            <span className="text-[10px]">Unassigned</span>
-                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               );
@@ -431,33 +870,36 @@ export function KanbanPage() {
                 onChange={(e) => setNewPriority(e.target.value as TaskPriority)}
                 className="px-3 py-2 text-sm rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
               >
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
-                <option value="urgent">Urgent</option>
+                {PRIORITIES.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="new-assignee" className="text-xs font-medium text-secondary">
-                Assignee
-              </label>
-              <select
-                id="new-assignee"
-                value={newAssignee}
-                onChange={(e) => setNewAssignee(e.target.value)}
-                className="px-3 py-2 text-sm rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-              >
-                <option value="">Unassigned</option>
-                {members.map((m) => (
-                  <option key={m.user_id} value={m.user_id}>
-                    {m.user.full_name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {canAssignTasks && (
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="new-assignee" className="text-xs font-medium text-secondary">
+                  Assignee
+                </label>
+                <select
+                  id="new-assignee"
+                  value={newAssignee}
+                  onChange={(e) => setNewAssignee(e.target.value)}
+                  className="px-3 py-2 text-sm rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                >
+                  <option value="">Unassigned</option>
+                  {projMembers.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {m.user.full_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <Input
               label="Due Date"
               type="date"
@@ -477,12 +919,17 @@ export function KanbanPage() {
                       key={lb.id}
                       type="button"
                       onClick={() => toggleLabelSelection(lb.name, newLabels, setNewLabels)}
-                      className={`px-2.5 py-1 rounded-md text-xs border cursor-pointer ${
-                        selected
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-primary font-medium'
-                          : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-secondary'
-                      }`}
+                      className="px-2.5 py-1 rounded-md text-xs border cursor-pointer flex items-center gap-1.5"
+                      style={{
+                        borderColor: selected ? lb.color : 'var(--border-subtle)',
+                        backgroundColor: selected ? `${lb.color}22` : 'var(--bg-elevated)',
+                        color: selected ? lb.color : 'var(--text-secondary)',
+                      }}
                     >
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: lb.color }}
+                      />
                       {lb.name}
                     </button>
                   );
@@ -502,125 +949,91 @@ export function KanbanPage() {
         </form>
       </Modal>
 
-      {/* Task Detail Modal */}
+      {/* View Description & Comments Modal */}
       <Modal
-        open={Boolean(activeTask)}
-        onClose={() => setActiveTask(null)}
-        title="Task Details"
+        open={Boolean(viewTask)}
+        onClose={() => setViewTask(null)}
+        title={viewTask?.title || 'Task Details'}
         wide
       >
-        {activeTask && (
-          <div className="space-y-6">
-            <form onSubmit={handleSaveDetail} className="space-y-4">
-              <Input
-                label="Title"
-                value={detailTitle}
-                onChange={(e) => setDetailTitle(e.target.value)}
-                required
-              />
-              <Textarea
-                label="Description"
-                rows={3}
-                value={detailDesc}
-                onChange={(e) => setDetailDesc(e.target.value)}
-              />
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="det-status" className="text-xs font-medium text-secondary">
-                    Column
-                  </label>
-                  <select
-                    id="det-status"
-                    value={detailStatus}
-                    onChange={(e) => setDetailStatus(e.target.value as TaskStatus)}
-                    className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                  >
-                    {COLUMNS.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="det-prio" className="text-xs font-medium text-secondary">
-                    Priority
-                  </label>
-                  <select
-                    id="det-prio"
-                    value={detailPriority}
-                    onChange={(e) => setDetailPriority(e.target.value as TaskPriority)}
-                    className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                    <option value="urgent">Urgent</option>
-                  </select>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="det-assignee" className="text-xs font-medium text-secondary">
-                    Assignee
-                  </label>
-                  <select
-                    id="det-assignee"
-                    value={detailAssignee}
-                    onChange={(e) => setDetailAssignee(e.target.value)}
-                    className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                  >
-                    <option value="">Unassigned</option>
-                    {members.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        {m.user.full_name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <Input
-                  label="Due Date"
-                  type="date"
-                  value={detailDue}
-                  onChange={(e) => setDetailDue(e.target.value)}
-                />
+        {viewTask && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={PRIORITY_TONE[viewTask.priority]} className="capitalize">
+                  {viewTask.priority}
+                </Badge>
+                <Badge>
+                  {COLUMNS.find((c) => c.id === viewTask.status)?.label || viewTask.status}
+                </Badge>
+                {viewTask.labels.map((lb) => {
+                  const color = labelColorMap[lb.toLowerCase()] || '#7c3aed';
+                  return (
+                    <span
+                      key={lb}
+                      className="px-2 py-0.5 text-[11px] font-medium rounded border"
+                      style={{
+                        borderColor: `${color}55`,
+                        backgroundColor: `${color}18`,
+                        color,
+                      }}
+                    >
+                      {lb}
+                    </span>
+                  );
+                })}
               </div>
-
-              {labels.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Tag className="w-3.5 h-3.5 text-muted mr-1" />
-                  {labels.map((lb) => {
-                    const selected = detailLabels.includes(lb.name);
-                    return (
-                      <button
-                        key={lb.id}
-                        type="button"
-                        onClick={() => toggleLabelSelection(lb.name, detailLabels, setDetailLabels)}
-                        className={`px-2 py-0.5 rounded text-xs border cursor-pointer ${
-                          selected
-                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-primary font-medium'
-                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-secondary'
-                        }`}
-                      >
-                        {lb.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between pt-2">
+              {canEditTask(viewTask) && (
                 <Button
-                  variant="danger"
                   size="sm"
-                  onClick={() => handleDeleteTask(activeTask.id)}
+                  variant="secondary"
+                  onClick={() => {
+                    const target = viewTask;
+                    setViewTask(null);
+                    openEditTask(target);
+                  }}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Delete Task
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit Task
                 </Button>
-                <Button type="submit" size="sm">
-                  Save Changes
-                </Button>
+              )}
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-muted mb-1.5">
+                Description
               </div>
-            </form>
+              <p className="text-sm text-secondary whitespace-pre-wrap leading-relaxed">
+                {viewTask.description || 'No description provided for this task.'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-muted uppercase">Assignee</div>
+                <div className="font-medium text-primary mt-0.5">
+                  {viewTask.assignee?.full_name || 'Unassigned'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-muted uppercase">Reporter</div>
+                <div className="font-medium text-primary mt-0.5">
+                  {viewTask.reporter?.full_name || 'Member'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-muted uppercase">Due Date</div>
+                <div className="font-medium text-primary mt-0.5">
+                  {viewTask.due_date ? new Date(viewTask.due_date).toLocaleDateString() : 'None'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <div className="text-[10px] text-muted uppercase">Updated</div>
+                <div className="font-medium text-primary mt-0.5">
+                  {new Date(viewTask.updated_at).toLocaleDateString()}
+                </div>
+              </div>
+            </div>
 
             {/* Comments */}
             <div className="border-t border-[var(--border-subtle)] pt-4 space-y-3">
@@ -644,24 +1057,169 @@ export function KanbanPage() {
                         {new Date(c.created_at).toLocaleString()}
                       </span>
                     </div>
-                    <p className="text-secondary">{c.content}</p>
+                    <p className="text-secondary whitespace-pre-wrap">{c.content}</p>
                   </div>
                 ))}
               </div>
-              <form onSubmit={handleAddComment} className="flex gap-2">
-                <input
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Write a comment..."
-                  aria-label="Task comment"
-                  className="flex-1 px-3 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                />
-                <Button type="submit" size="sm">
-                  Post
-                </Button>
-              </form>
+              {canComment && (
+                <form onSubmit={handleAddComment} className="flex gap-2">
+                  <input
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="Write a comment... (tip: @username to mention)"
+                    aria-label="Task comment"
+                    className="flex-1 px-3 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                  />
+                  <Button type="submit" size="sm">
+                    Post
+                  </Button>
+                </form>
+              )}
             </div>
           </div>
+        )}
+      </Modal>
+
+      {/* Edit Task Modal */}
+      <Modal
+        open={Boolean(editTask)}
+        onClose={() => setEditTask(null)}
+        title={editTask ? `Edit: ${editTask.title}` : 'Edit Task'}
+        wide
+      >
+        {editTask && (
+          <form onSubmit={handleSaveEdit} className="space-y-4">
+            <Input
+              label="Title"
+              value={detailTitle}
+              onChange={(e) => setDetailTitle(e.target.value)}
+              required
+            />
+            <Textarea
+              label="Description"
+              rows={4}
+              value={detailDesc}
+              onChange={(e) => setDetailDesc(e.target.value)}
+            />
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="edit-status" className="text-xs font-medium text-secondary">
+                  Status
+                </label>
+                <select
+                  id="edit-status"
+                  disabled={!canChangeStatus}
+                  value={detailStatus}
+                  onChange={(e) => setDetailStatus(e.target.value as TaskStatus)}
+                  className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary disabled:opacity-50"
+                >
+                  {COLUMNS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="edit-priority" className="text-xs font-medium text-secondary">
+                  Priority
+                </label>
+                <select
+                  id="edit-priority"
+                  value={detailPriority}
+                  onChange={(e) => setDetailPriority(e.target.value as TaskPriority)}
+                  className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                >
+                  {PRIORITIES.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="edit-assignee" className="text-xs font-medium text-secondary">
+                  Assignee
+                </label>
+                <select
+                  id="edit-assignee"
+                  disabled={!canAssignTasks}
+                  value={detailAssignee}
+                  onChange={(e) => setDetailAssignee(e.target.value)}
+                  className="px-2.5 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary disabled:opacity-50"
+                >
+                  <option value="">Unassigned</option>
+                  {projMembers.map((m) => (
+                    <option key={m.user_id} value={m.user_id}>
+                      {m.user.full_name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <Input
+                label="Due Date"
+                type="date"
+                value={detailDue}
+                onChange={(e) => setDetailDue(e.target.value)}
+              />
+            </div>
+
+            {labels.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="text-xs font-medium text-secondary flex items-center gap-1.5">
+                  <Tag className="w-3.5 h-3.5 text-muted" />
+                  Labels
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {labels.map((lb) => {
+                    const selected = detailLabels.includes(lb.name);
+                    return (
+                      <button
+                        key={lb.id}
+                        type="button"
+                        onClick={() => toggleLabelSelection(lb.name, detailLabels, setDetailLabels)}
+                        className="px-2.5 py-1 rounded-md text-xs border cursor-pointer flex items-center gap-1.5"
+                        style={{
+                          borderColor: selected ? lb.color : 'var(--border-subtle)',
+                          backgroundColor: selected ? `${lb.color}22` : 'var(--bg-elevated)',
+                          color: selected ? lb.color : 'var(--text-secondary)',
+                        }}
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: lb.color }}
+                        />
+                        {lb.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              {canDeleteTasks ? (
+                <Button
+                  variant="danger"
+                  size="sm"
+                  onClick={() => handleDeleteTask(editTask.id)}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete Task
+                </Button>
+              ) : (
+                <div />
+              )}
+              <div className="flex items-center gap-2">
+                <Button variant="secondary" size="sm" onClick={() => setEditTask(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" size="sm" loading={savingEdit}>
+                  Save Changes
+                </Button>
+              </div>
+            </div>
+          </form>
         )}
       </Modal>
     </div>

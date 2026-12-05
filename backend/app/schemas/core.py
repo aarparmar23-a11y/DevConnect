@@ -17,6 +17,17 @@ class UserSummary(BaseModel):
     presence_status: str = "online"
 
 
+class UserSearchResultOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    username: str
+    full_name: str
+    avatar_url: Optional[str] = None
+    role_title: Optional[str] = None
+    presence_status: str = "online"
+
+
 class UserProfileOut(UserSummary):
     bio: Optional[str] = None
     theme_preference: str = "system"
@@ -31,7 +42,7 @@ class UserUpdateIn(BaseModel):
     bio: Optional[str] = Field(default=None, max_length=1000)
     role_title: Optional[str] = Field(default=None, max_length=100)
     status_text: Optional[str] = Field(default=None, max_length=140)
-    presence_status: Optional[str] = Field(default=None, pattern=r"^(online|idle|dnd|offline)$")
+    presence_status: Optional[str] = Field(default=None, pattern=r"^(online|away|busy|dnd|offline|idle)$")
     theme_preference: Optional[str] = Field(default=None, pattern=r"^(system|dark|light)$")
 
 
@@ -147,13 +158,73 @@ class ProjectMemberOut(BaseModel):
     project_id: str
     user_id: str
     role: str
+    role_id: Optional[str] = None
+    role_name: Optional[str] = None
+    role_color: Optional[str] = None
     added_at: datetime
     user: UserSummary
 
 
 class ProjectMemberAddIn(BaseModel):
     user_id: str
-    role: str = Field(default="member", pattern=r"^(lead|member|viewer)$")
+    role: Optional[str] = None
+    role_id: Optional[str] = None
+
+
+class ProjectMemberRoleUpdateIn(BaseModel):
+    role_id: str
+
+
+class ProjectRoleOut(BaseModel):
+    id: str
+    project_id: str
+    name: str
+    slug: str
+    color: str
+    is_system: bool
+    is_owner: bool
+    position: int
+    permissions: Dict[str, bool]
+    member_count: int = 0
+
+
+class ProjectRoleCreateIn(BaseModel):
+    name: str = Field(min_length=2, max_length=64)
+    color: str = Field(default="#7c3aed", max_length=32)
+    permissions: Optional[Dict[str, bool]] = None
+    copy_from_role_id: Optional[str] = None
+
+
+class ProjectRoleUpdateIn(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=64)
+    color: Optional[str] = Field(default=None, max_length=32)
+    permissions: Optional[Dict[str, bool]] = None
+
+
+class ProjectInvitationCreateIn(BaseModel):
+    identifier: Optional[str] = Field(default=None, max_length=255)
+    user_id: Optional[str] = None
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
+    role_id: Optional[str] = None
+
+
+class ProjectInvitationOut(BaseModel):
+    id: str
+    project_id: str
+    project_name: Optional[str] = None
+    workspace_id: str
+    invited_user_id: Optional[str] = None
+    invited_username: Optional[str] = None
+    invited_email: Optional[str] = None
+    role_id: Optional[str] = None
+    role_name: str
+    token: str
+    status: str
+    expires_at: datetime
+    created_at: datetime
+    inviter: Optional[UserSummary] = None
+    invited_user: Optional[UserSearchResultOut] = None
 
 
 class ProjectOut(BaseModel):
@@ -173,6 +244,9 @@ class ProjectOut(BaseModel):
     member_count: int = 0
     task_count: int = 0
     channel_count: int = 0
+    current_user_role_name: Optional[str] = None
+    current_user_role_color: Optional[str] = None
+    current_user_permissions: List[str] = []
 
 
 class ActivityLogOut(BaseModel):

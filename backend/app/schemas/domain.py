@@ -229,7 +229,12 @@ class TaskOut(BaseModel):
 
 class TaskLabelCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=40)
-    color: str = Field(default="#6366f1", max_length=32)
+    color: str = Field(default="#7c3aed", max_length=32)
+
+
+class TaskLabelUpdateIn(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    color: Optional[str] = Field(default=None, max_length=32)
 
 
 class TaskLabelOut(BaseModel):

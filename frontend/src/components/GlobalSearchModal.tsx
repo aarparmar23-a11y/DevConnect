@@ -68,21 +68,21 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search projects, tasks, messages, and files..."
             aria-label="Global workspace search"
-            className="w-full pl-9 pr-3 py-2.5 text-sm rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-primary placeholder:text-muted"
+            className="w-full pl-9 pr-3 py-2 text-[13px] rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-primary placeholder:text-muted focus:outline-none"
           />
         </div>
 
         {!query.trim() && (
           <p className="text-xs text-muted py-4 text-center">
-            Type to search across {activeWorkspace?.name || 'your workspace'}. Tip: press{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px]">
+            Type to search across {activeWorkspace?.name || 'your workspace'}. Press{' '}
+            <kbd className="px-1.5 py-0.5 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[10px]">
               Ctrl + K
             </kbd>{' '}
             anytime.
           </p>
         )}
 
-        {loading && <p className="text-xs text-secondary py-4 text-center">Searching…</p>}
+        {loading && <p className="text-xs text-secondary py-4 text-center font-mono">Searching…</p>}
 
         {!loading && query.trim() && sections.length === 0 && (
           <p className="text-xs text-muted py-6 text-center">
@@ -93,25 +93,25 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
         <div className="space-y-4 max-h-[52dvh] overflow-y-auto">
           {sections.map((sec) => (
             <div key={sec.label}>
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted mb-1.5 px-1">
+              <div className="flex items-center gap-1.5 kicker mb-1.5 px-1">
                 {sec.icon}
                 <span>{sec.label}</span>
               </div>
-              <div className="space-y-1">
+              <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-[3px]">
                 {sec.items.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleSelect(item)}
-                    className="w-full text-left px-3 py-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors flex items-center justify-between gap-3 cursor-pointer"
+                    className="w-full text-left px-3 py-2 hover:bg-[var(--bg-hover)] transition-colors flex items-center justify-between gap-3 cursor-pointer"
                   >
                     <div className="min-w-0">
-                      <div className="text-sm font-medium text-primary truncate">{item.title}</div>
+                      <div className="text-[13px] font-medium text-primary truncate">{item.title}</div>
                       {item.subtitle && (
                         <div className="text-xs text-secondary truncate">{item.subtitle}</div>
                       )}
                     </div>
-                    <span className="text-[11px] text-muted shrink-0 capitalize">{item.kind}</span>
+                    <span className="text-[10px] font-mono text-muted shrink-0 uppercase">{item.kind}</span>
                   </button>
                 ))}
               </div>

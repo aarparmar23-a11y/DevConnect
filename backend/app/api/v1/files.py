@@ -7,9 +7,16 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.deps import get_current_user, get_workspace_membership, verify_project_access
+from app.core.deps import (
+    get_current_user,
+    get_effective_project_context,
+    get_workspace_membership,
+    require_project_permission,
+)
 from app.db.session import get_db
 from app.models.file import FileActivity, FileItem, FilePermission, Folder
+from app.models.notification import Notification
+from app.models.project import ProjectMember
 from app.models.user import User
 from app.schemas.core import UserSummary
 from app.schemas.domain import (
@@ -23,14 +30,38 @@ from app.schemas.domain import (
     FolderRenameIn,
 )
 from app.services.activity import create_notification, record_activity
+from app.services.realtime import broadcast_project_event, push_notification_ws
 from app.services.storage import get_storage_backend
 
 router = APIRouter(tags=["files"])
 
 
 def _can_access_file(db: Session, file_item: FileItem, user_id: str, required: str = "view") -> bool:
-    ws_member = get_workspace_membership(db, file_item.workspace_id, user_id)
-    if ws_member.role in ("owner", "admin") or file_item.uploaded_by_id == user_id:
+    try:
+        _, ws_member, _, role, allowed = get_effective_project_context(
+            db, file_item.project_id, user_id
+        )
+    except HTTPException:
+        if file_item.visibility == "workspace" and required in ("view", "download"):
+            ws_member = get_workspace_membership(db, file_item.workspace_id, user_id)
+            return ws_member is not None
+        return False
+
+    if required == "download" and "download_files" not in allowed:
+        return False
+    if required == "view" and "view_files" not in allowed:
+        return False
+
+    is_admin_or_owner = ws_member.role in ("owner", "admin") or role.is_owner
+    if is_admin_or_owner:
+        return True
+
+    if required == "delete":
+        return "delete_files" in allowed or (
+            file_item.uploaded_by_id == user_id and "upload_files" in allowed
+        )
+
+    if file_item.uploaded_by_id == user_id:
         return True
 
     if file_item.visibility == "restricted":
@@ -41,14 +72,14 @@ def _can_access_file(db: Session, file_item: FileItem, user_id: str, required: s
         )
         if not perm:
             return False
-        rank = {"view": 1, "edit": 2, "admin": 3}
+        rank = {"view": 1, "download": 1, "edit": 2, "admin": 3}
         return rank.get(perm.access_level, 0) >= rank.get(required, 1)
 
-    if file_item.visibility == "project":
-        verify_project_access(db, file_item.project_id, user_id)
-        return True
+    if required == "edit":
+        return "delete_files" in allowed or "upload_files" in allowed
+    if required == "admin":
+        return "delete_files" in allowed
 
-    # workspace visibility
     return True
 
 
@@ -93,7 +124,7 @@ def list_folders(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
+    require_project_permission(db, project_id, current_user.id, "view_files")
     q = db.query(Folder).filter(Folder.project_id == project_id)
     if parent_id:
         q = q.filter(Folder.parent_id == parent_id)
@@ -110,7 +141,7 @@ def create_folder(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _ = verify_project_access(db, project_id, current_user.id)
+    proj, _, _, _, _ = require_project_permission(db, project_id, current_user.id, "upload_files")
     if payload.parent_id:
         parent = db.get(Folder, payload.parent_id)
         if not parent or parent.project_id != project_id:
@@ -136,7 +167,9 @@ def create_folder(
     )
     db.commit()
     db.refresh(folder)
-    return FolderOut.model_validate(folder)
+    out = FolderOut.model_validate(folder)
+    broadcast_project_event(project_id, "file:updated", {"folder": out.model_dump(mode="json")})
+    return out
 
 
 @router.patch("/folders/{folder_id}", response_model=FolderOut)
@@ -149,7 +182,7 @@ def rename_folder(
     folder = db.get(Folder, folder_id)
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    verify_project_access(db, folder.project_id, current_user.id)
+    require_project_permission(db, folder.project_id, current_user.id, "upload_files")
     old_name = folder.name
     folder.name = payload.name.strip()
     db.add(
@@ -164,7 +197,9 @@ def rename_folder(
     )
     db.commit()
     db.refresh(folder)
-    return FolderOut.model_validate(folder)
+    out = FolderOut.model_validate(folder)
+    broadcast_project_event(folder.project_id, "file:updated", {"folder": out.model_dump(mode="json")})
+    return out
 
 
 @router.delete("/folders/{folder_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -176,7 +211,8 @@ def delete_folder(
     folder = db.get(Folder, folder_id)
     if not folder:
         raise HTTPException(status_code=404, detail="Folder not found")
-    verify_project_access(db, folder.project_id, current_user.id)
+    require_project_permission(db, folder.project_id, current_user.id, "delete_files")
+    project_id = folder.project_id
     db.add(
         FileActivity(
             workspace_id=folder.workspace_id,
@@ -189,6 +225,7 @@ def delete_folder(
     )
     db.delete(folder)
     db.commit()
+    broadcast_project_event(project_id, "file:deleted", {"folder_id": folder_id})
 
 
 @router.get("/projects/{project_id}/files", response_model=List[FileItemOut])
@@ -199,7 +236,7 @@ def list_files(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
+    require_project_permission(db, project_id, current_user.id, "view_files")
     query = db.query(FileItem).filter(FileItem.project_id == project_id)
     if q:
         query = query.filter(FileItem.name.ilike(f"%{q.strip()}%"))
@@ -227,7 +264,7 @@ async def upload_file(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _ = verify_project_access(db, project_id, current_user.id)
+    proj, _, _, _, _ = require_project_permission(db, project_id, current_user.id, "upload_files")
     settings = get_settings()
 
     if visibility not in ("workspace", "project", "restricted"):
@@ -297,9 +334,32 @@ async def upload_file(
         entity_type="file",
         entity_id=item.id,
     )
+    notifs: list[Notification] = []
+    if visibility in ("project", "workspace"):
+        p_members = db.query(ProjectMember).filter(ProjectMember.project_id == project_id).all()
+        for pm in p_members:
+            if pm.user_id != current_user.id:
+                notifs.append(
+                    create_notification(
+                        db,
+                        user_id=pm.user_id,
+                        workspace_id=proj.workspace_id,
+                        project_id=project_id,
+                        actor_id=current_user.id,
+                        type="file_uploaded",
+                        title=f"New file in {proj.name}",
+                        body=f"{current_user.full_name} uploaded {item.name}.",
+                        link=f"/app/projects/{project_id}/files",
+                    )
+                )
+
     db.commit()
     db.refresh(item)
-    return _serialize_file(db, item)
+    out = _serialize_file(db, item)
+    for n in notifs:
+        push_notification_ws(n, actor=current_user)
+    broadcast_project_event(project_id, "file:created", {"file": out.model_dump(mode="json")})
+    return out
 
 
 @router.get("/files/{file_id}", response_model=FileItemOut)
@@ -311,7 +371,7 @@ def get_file_metadata(
     item = db.get(FileItem, file_id)
     if not item:
         raise HTTPException(status_code=404, detail="File not found")
-    if not _can_access_file(db, item, current_user.id, "view"):
+    if not _can_access_file(db, item, current_user.id, "view" if inline else "download"):
         raise HTTPException(status_code=403, detail="You do not have permission to access this file")
     return _serialize_file(db, item)
 
@@ -326,7 +386,7 @@ def download_file(
     item = db.get(FileItem, file_id)
     if not item:
         raise HTTPException(status_code=404, detail="File not found")
-    if not _can_access_file(db, item, current_user.id, "view"):
+    if not _can_access_file(db, item, current_user.id, "view" if inline else "download"):
         raise HTTPException(status_code=403, detail="You do not have permission to access this file")
 
     storage = get_storage_backend()
@@ -405,7 +465,9 @@ def update_file(
 
     db.commit()
     db.refresh(item)
-    return _serialize_file(db, item)
+    out = _serialize_file(db, item)
+    broadcast_project_event(item.project_id, "file:updated", {"file": out.model_dump(mode="json")})
+    return out
 
 
 @router.post("/files/{file_id}/permissions", response_model=FileItemOut)
@@ -449,8 +511,9 @@ def set_file_permission(
             details=f"Granted {payload.access_level} access",
         )
     )
+    notif: Optional[Notification] = None
     if payload.user_id != current_user.id:
-        create_notification(
+        notif = create_notification(
             db,
             user_id=payload.user_id,
             workspace_id=item.workspace_id,
@@ -463,7 +526,11 @@ def set_file_permission(
         )
     db.commit()
     db.refresh(item)
-    return _serialize_file(db, item)
+    out = _serialize_file(db, item)
+    if notif:
+        push_notification_ws(notif, actor=current_user)
+    broadcast_project_event(item.project_id, "file:updated", {"file": out.model_dump(mode="json")})
+    return out
 
 
 @router.delete("/files/{file_id}/permissions/{target_user_id}", response_model=FileItemOut)
@@ -488,7 +555,9 @@ def remove_file_permission(
         db.delete(perm)
         db.commit()
     db.refresh(item)
-    return _serialize_file(db, item)
+    out = _serialize_file(db, item)
+    broadcast_project_event(item.project_id, "file:updated", {"file": out.model_dump(mode="json")})
+    return out
 
 
 @router.delete("/files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -500,9 +569,10 @@ def delete_file(
     item = db.get(FileItem, file_id)
     if not item:
         raise HTTPException(status_code=404, detail="File not found")
-    if not _can_access_file(db, item, current_user.id, "admin"):
-        raise HTTPException(status_code=403, detail="Admin or uploader permission required to delete")
+    if not _can_access_file(db, item, current_user.id, "delete"):
+        raise HTTPException(status_code=403, detail="Delete permission required")
 
+    project_id = item.project_id
     storage = get_storage_backend()
     storage.delete(item.storage_key)
     db.add(
@@ -518,6 +588,7 @@ def delete_file(
     )
     db.delete(item)
     db.commit()
+    broadcast_project_event(project_id, "file:deleted", {"file_id": file_id})
 
 
 @router.get("/projects/{project_id}/file-activity", response_model=List[FileActivityOut])
@@ -526,7 +597,7 @@ def list_file_activity(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
+    require_project_permission(db, project_id, current_user.id, "view_files")
     logs = (
         db.query(FileActivity)
         .filter(FileActivity.project_id == project_id)

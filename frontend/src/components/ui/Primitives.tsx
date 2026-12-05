@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { PresenceStatus } from '../../types';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -18,18 +19,21 @@ export function Button({
   ...rest
 }: ButtonProps) {
   const base =
-    'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed select-none';
+    'inline-flex items-center justify-center gap-2 font-medium rounded-[3px] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed select-none tracking-[-0.01em]';
   const sizes = {
     sm: 'text-xs px-2.5 py-1.5 min-h-[28px]',
-    md: 'text-sm px-3.5 py-2 min-h-[36px]',
-    lg: 'text-sm px-5 py-2.5 min-h-[42px]',
+    md: 'text-[13px] px-3.5 py-1.5 min-h-[34px]',
+    lg: 'text-[13px] px-5 py-2.5 min-h-[40px]',
   };
   const variants = {
-    primary: 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] shadow-sm',
+    primary:
+      'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] border border-transparent',
     secondary:
-      'bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-subtle)]',
-    ghost: 'hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
-    danger: 'bg-rose-600 hover:bg-rose-500 text-white',
+      'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)]',
+    ghost:
+      'hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent',
+    danger:
+      'bg-[var(--danger)] hover:opacity-90 text-white border border-transparent',
   };
 
   return (
@@ -39,7 +43,7 @@ export function Button({
       className={`${base} ${sizes[size]} ${variants[variant]} ${className}`}
       {...rest}
     >
-      {loading && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
+      {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
       {children}
     </button>
   );
@@ -60,7 +64,10 @@ export function Input({ label, hint, error, id, className = '', ...rest }: Input
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={inputId} className="text-xs font-medium text-secondary">
+        <label
+          htmlFor={inputId}
+          className="text-[11px] font-medium uppercase tracking-wider text-secondary font-mono"
+        >
           {label}
         </label>
       )}
@@ -73,13 +80,15 @@ export function Input({ label, hint, error, id, className = '', ...rest }: Input
         id={inputId}
         aria-describedby={error ? errId : hint ? hintId : undefined}
         aria-invalid={error ? true : undefined}
-        className={`w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg-canvas)] border ${
-          error ? 'border-rose-500' : 'border-[var(--border-subtle)] focus:border-[var(--accent)]'
-        } text-primary placeholder:text-muted transition-colors ${className}`}
+        className={`w-full px-3 py-2 text-[13px] rounded-[3px] bg-[var(--bg-canvas)] border ${
+          error
+            ? 'border-[var(--danger)]'
+            : 'border-[var(--border-subtle)] focus:border-[var(--accent)]'
+        } text-primary placeholder:text-muted transition-colors focus:outline-none ${className}`}
         {...rest}
       />
       {error && (
-        <span id={errId} className="text-xs text-rose-500">
+        <span id={errId} className="text-xs text-[var(--danger)]">
           {error}
         </span>
       )}
@@ -98,16 +107,56 @@ export function Textarea({ label, id, className = '', ...rest }: TextareaProps) 
   return (
     <div className="flex flex-col gap-1.5">
       {label && (
-        <label htmlFor={inputId} className="text-xs font-medium text-secondary">
+        <label
+          htmlFor={inputId}
+          className="text-[11px] font-medium uppercase tracking-wider text-secondary font-mono"
+        >
           {label}
         </label>
       )}
       <textarea
         id={inputId}
-        className={`w-full px-3 py-2 text-sm rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-primary placeholder:text-muted transition-colors ${className}`}
+        className={`w-full px-3 py-2 text-[13px] rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-primary placeholder:text-muted transition-colors focus:outline-none ${className}`}
         {...rest}
       />
     </div>
+  );
+}
+
+export function PresenceDot({
+  presence,
+  size = 'md',
+}: {
+  presence: PresenceStatus | 'idle';
+  size?: 'sm' | 'md';
+}) {
+  const normalized: PresenceStatus = presence === 'idle' ? 'away' : presence;
+  const labels: Record<PresenceStatus, string> = {
+    online: 'Online',
+    away: 'Away',
+    busy: 'Busy',
+    dnd: 'Do Not Disturb',
+    offline: 'Offline',
+  };
+  const colors: Record<PresenceStatus, string> = {
+    online: 'bg-[var(--success)]',
+    away: 'bg-[var(--warning)]',
+    busy: 'bg-[var(--danger)]',
+    dnd: 'bg-[var(--danger)]',
+    offline: 'bg-[var(--text-muted)]',
+  };
+  const dims = size === 'sm' ? 'w-2 h-2' : 'w-2.5 h-2.5';
+
+  return (
+    <span
+      title={`Status: ${labels[normalized]}`}
+      aria-label={`Status: ${labels[normalized]}`}
+      className={`${dims} rounded-full inline-flex items-center justify-center shrink-0 ${colors[normalized]}`}
+    >
+      {normalized === 'dnd' && (
+        <span className="w-1.5 h-[1.5px] bg-white rounded-full block" />
+      )}
+    </span>
   );
 }
 
@@ -120,11 +169,11 @@ export function Avatar({
   name: string;
   avatarUrl?: string | null;
   size?: 'xs' | 'sm' | 'md' | 'lg';
-  presence?: 'online' | 'idle' | 'dnd' | 'offline';
+  presence?: PresenceStatus | 'idle';
 }) {
   const sizes = {
-    xs: 'w-5 h-5 text-[10px]',
-    sm: 'w-7 h-7 text-xs',
+    xs: 'w-5 h-5 text-[9px]',
+    sm: 'w-7 h-7 text-[11px]',
     md: 'w-8 h-8 text-xs',
     lg: 'w-11 h-11 text-sm',
   };
@@ -136,11 +185,24 @@ export function Avatar({
     .join('')
     .toUpperCase();
 
-  const presenceColors = {
-    online: 'bg-emerald-500',
-    idle: 'bg-amber-400',
-    dnd: 'bg-rose-500',
-    offline: 'bg-slate-500',
+  const normalized: PresenceStatus | undefined = presence
+    ? presence === 'idle'
+      ? 'away'
+      : presence
+    : undefined;
+  const presenceColors: Record<PresenceStatus, string> = {
+    online: 'bg-[var(--success)]',
+    away: 'bg-[var(--warning)]',
+    busy: 'bg-[var(--danger)]',
+    dnd: 'bg-[var(--danger)]',
+    offline: 'bg-[var(--text-muted)]',
+  };
+  const presenceLabels: Record<PresenceStatus, string> = {
+    online: 'Online',
+    away: 'Away',
+    busy: 'Busy',
+    dnd: 'Do Not Disturb',
+    offline: 'Offline',
   };
 
   return (
@@ -149,21 +211,25 @@ export function Avatar({
         <img
           src={avatarUrl}
           alt={name}
-          className={`${sizes[size]} rounded-full object-cover border border-[var(--border-subtle)]`}
+          className={`${sizes[size]} rounded-[3px] object-cover border border-[var(--border-subtle)]`}
         />
       ) : (
         <div
           aria-hidden="true"
-          className={`${sizes[size]} rounded-full bg-[var(--accent-soft)] text-[var(--accent)] font-semibold flex items-center justify-center border border-[var(--border-subtle)]`}
+          className={`${sizes[size]} rounded-[3px] bg-[var(--bg-elevated)] text-[var(--text-primary)] font-mono font-medium flex items-center justify-center border border-[var(--border-subtle)]`}
         >
           {initials || '?'}
         </div>
       )}
-      {presence && (
+      {normalized && (
         <span
-          title={`Status: ${presence}`}
-          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--bg-surface)] ${presenceColors[presence]}`}
-        />
+          title={`Status: ${presenceLabels[normalized]}`}
+          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--bg-surface)] flex items-center justify-center ${presenceColors[normalized]}`}
+        >
+          {normalized === 'dnd' && (
+            <span className="w-1.5 h-[1.5px] bg-white rounded-full block" />
+          )}
+        </span>
       )}
     </div>
   );
@@ -180,14 +246,14 @@ export function Badge({
 }) {
   const tones = {
     neutral: 'bg-[var(--bg-elevated)] text-secondary border-[var(--border-subtle)]',
-    accent: 'bg-[var(--accent-soft)] text-[var(--accent)] border-indigo-500/20',
-    success: 'bg-emerald-500/12 text-emerald-400 border-emerald-500/25',
-    warning: 'bg-amber-500/12 text-amber-400 border-amber-500/25',
-    danger: 'bg-rose-500/12 text-rose-400 border-rose-500/25',
+    accent: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]',
+    success: 'bg-transparent text-[var(--success)] border-[var(--border-subtle)]',
+    warning: 'bg-transparent text-[var(--warning)] border-[var(--border-subtle)]',
+    danger: 'bg-transparent text-[var(--danger)] border-[var(--border-subtle)]',
   };
   return (
     <span
-      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md border ${tones[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-[2px] border tracking-wide ${tones[tone]} ${className}`}
     >
       {children}
     </span>
@@ -233,14 +299,14 @@ export function Modal({
       className={`devspace-dialog ${wide ? 'wide' : ''}`}
     >
       <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-subtle)]">
-        <h2 id={titleId} className="text-base font-semibold text-primary">
+        <h2 id={titleId} className="text-sm font-semibold tracking-tight text-primary">
           {title}
         </h2>
         <button
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+          className="p-1 rounded-[3px] text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -262,8 +328,8 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center text-center py-12 px-6 rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)]/50">
-      <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-secondary mb-3">
+    <div className="flex flex-col items-center justify-center text-center py-12 px-6 rounded-[3px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]">
+      <div className="w-10 h-10 rounded-[3px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-secondary mb-3">
         {icon}
       </div>
       <h3 className="text-sm font-semibold text-primary mb-1">{title}</h3>
@@ -275,11 +341,11 @@ export function EmptyState({
 
 export function SkeletonList({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="space-y-2.5" aria-busy="true" aria-label="Loading">
+    <div className="space-y-2" aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="h-14 rounded-xl bg-[var(--bg-elevated)] animate-pulse border border-[var(--border-subtle)]"
+          className="h-12 rounded-[3px] bg-[var(--bg-elevated)] animate-pulse border border-[var(--border-subtle)]"
         />
       ))}
     </div>

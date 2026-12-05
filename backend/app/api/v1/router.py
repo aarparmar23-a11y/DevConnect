@@ -8,6 +8,7 @@ from app.api.v1 import (
     github,
     notifications,
     projects,
+    roles,
     search,
     tasks,
     users,
@@ -19,6 +20,7 @@ api_router.include_router(auth.router)
 api_router.include_router(users.router)
 api_router.include_router(workspaces.router)
 api_router.include_router(projects.router)
+api_router.include_router(roles.router)
 api_router.include_router(channels.router)
 api_router.include_router(files.router)
 api_router.include_router(tasks.router)

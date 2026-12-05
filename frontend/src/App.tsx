@@ -48,7 +48,8 @@ export function App() {
                   <Route path="/login" element={<AuthPage initialMode="login" />} />
                   <Route path="/register" element={<AuthPage initialMode="register" />} />
                   <Route path="/reset-password" element={<AuthPage initialMode="reset" />} />
-                  <Route path="/invite/:token" element={<InviteAcceptPage />} />
+                  <Route path="/invite/:token" element={<InviteAcceptPage mode="workspace" />} />
+                  <Route path="/project-invite/:token" element={<InviteAcceptPage mode="project" />} />
                   <Route
                     path="/github/callback"
                     element={

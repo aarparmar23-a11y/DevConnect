@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
   ChevronRight,
@@ -18,9 +18,11 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiFetch, getFileDownloadUrl } from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
+import { useWS } from '../contexts/WebSocketContext';
 import { useToast } from '../contexts/ToastContext';
-import { FileActivity, FileItem, FolderItem } from '../types';
+import { FileActivity, FileItem, FolderItem, Project } from '../types';
 import { Badge, Button, EmptyState, Input, Modal, SkeletonList } from '../components/ui/Primitives';
 
 function formatBytes(bytes: number) {
@@ -31,9 +33,12 @@ function formatBytes(bytes: number) {
 
 export function FilesPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const { user } = useAuth();
   const { members } = useWorkspace();
+  const { joinRoom, leaveRoom, subscribe, connected } = useWS();
   const { pushToast } = useToast();
 
+  const [project, setProject] = useState<Project | null>(null);
   const [folders, setFolders] = useState<FolderItem[]>([]);
   const [files, setFiles] = useState<FileItem[]>([]);
   const [activities, setActivities] = useState<FileActivity[]>([]);
@@ -61,32 +66,66 @@ export function FilesPage() {
 
   const uploadRef = useRef<HTMLInputElement>(null);
 
-  const loadFiles = async () => {
+  const perms = new Set(project?.current_user_permissions || []);
+  const canUploadFiles = perms.has('upload_files');
+  const canDownloadFiles = perms.has('download_files');
+  const canDeleteFiles = perms.has('delete_files');
+
+  const loadFiles = useCallback(async (quiet = false) => {
     if (!projectId) return;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     try {
       const folderQuery = currentFolderId ? `parent_id=${currentFolderId}` : 'parent_id=';
       const fileQuery = search.trim()
         ? `q=${encodeURIComponent(search.trim())}`
         : `folder_id=${currentFolderId || 'root'}`;
-      const [fdList, fList, actList] = await Promise.all([
+      const [proj, fdList, fList, actList] = await Promise.all([
+        apiFetch<Project>(`/projects/${projectId}`),
         apiFetch<FolderItem[]>(`/projects/${projectId}/folders?${folderQuery}`),
         apiFetch<FileItem[]>(`/projects/${projectId}/files?${fileQuery}`),
         apiFetch<FileActivity[]>(`/projects/${projectId}/file-activity`),
       ]);
+      setProject(proj);
       setFolders(search.trim() ? [] : fdList);
       setFiles(fList);
       setActivities(actList);
     } catch (err: any) {
-      pushToast(err.message || 'Failed to load files', 'error');
+      if (!quiet) pushToast(err.message || 'Failed to load files', 'error');
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
-  };
+  }, [projectId, currentFolderId, search, pushToast]);
 
   useEffect(() => {
     loadFiles();
-  }, [projectId, currentFolderId, search]);
+  }, [loadFiles]);
+
+  // Real-time file synchronization
+  useEffect(() => {
+    if (!projectId) return;
+    const room = `project:${projectId}`;
+    joinRoom(room);
+
+    const unsub = subscribe((ev) => {
+      if (ev.room && ev.room !== room) return;
+      if (ev.type === 'file:created' || ev.type === 'file:updated' || ev.type === 'file:deleted') {
+        loadFiles(true);
+      } else if (ev.type === 'role:updated' || ev.type === 'member:updated') {
+        apiFetch<Project>(`/projects/${projectId}`).then(setProject).catch(() => {});
+      }
+    });
+
+    return () => {
+      unsub();
+      leaveRoom(room);
+    };
+  }, [projectId, joinRoom, leaveRoom, subscribe, loadFiles]);
+
+  useEffect(() => {
+    if (connected && projectId) {
+      loadFiles(true);
+    }
+  }, [connected, projectId, loadFiles]);
 
   const openFolder = (folder: FolderItem) => {
     setCurrentFolderId(folder.id);
@@ -257,40 +296,45 @@ export function FilesPage() {
   return (
     <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-5">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">Shared Project Drive</h1>
+          <div className="kicker mb-1">Storage</div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">Shared Drive</h1>
           <p className="text-xs text-secondary mt-0.5">
-            Upload specs, configs, and media (max 25 MB). Supports local & MinIO object storage.
+            Upload specs, configs, and media (max 25 MB). Synced live across project members.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input ref={uploadRef} type="file" multiple className="hidden" onChange={handleUpload} />
-          <Button variant="secondary" onClick={() => setShowActivity((v) => !v)}>
-            <History className="w-4 h-4" />
+          <Button variant="secondary" size="sm" onClick={() => setShowActivity((v) => !v)}>
+            <History className="w-3.5 h-3.5" />
             Activity
           </Button>
-          <Button variant="secondary" onClick={() => setNewFolderOpen(true)}>
-            <FolderPlus className="w-4 h-4" />
-            New Folder
-          </Button>
-          <Button onClick={() => uploadRef.current?.click()} loading={uploading}>
-            <Upload className="w-4 h-4" />
-            Upload Files
-          </Button>
+          {canUploadFiles && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setNewFolderOpen(true)}>
+                <FolderPlus className="w-3.5 h-3.5" />
+                New Folder
+              </Button>
+              <Button size="sm" onClick={() => uploadRef.current?.click()} loading={uploading}>
+                <Upload className="w-3.5 h-3.5" />
+                Upload Files
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
       {/* Breadcrumbs + Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 surface-card rounded-xl px-4 py-2.5">
-        <nav aria-label="Folder breadcrumbs" className="flex items-center gap-1 text-xs flex-wrap">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 surface-card rounded-[3px] px-4 py-2">
+        <nav aria-label="Folder breadcrumbs" className="flex items-center gap-1 text-xs font-mono flex-wrap">
           {breadcrumbs.map((b, idx) => (
             <React.Fragment key={b.id ?? 'root'}>
               {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-muted" />}
               <button
                 type="button"
                 onClick={() => navigateBreadcrumb(idx)}
-                className={`px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${
+                className={`px-1.5 py-0.5 rounded-[2px] hover:bg-[var(--bg-hover)] cursor-pointer ${
                   idx === breadcrumbs.length - 1 ? 'font-semibold text-primary' : 'text-secondary'
                 }`}
               >
@@ -308,7 +352,7 @@ export function FilesPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter files by name..."
             aria-label="Search project files"
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-primary"
           />
         </div>
       </div>
@@ -319,17 +363,19 @@ export function FilesPage() {
             <SkeletonList rows={4} />
           ) : folders.length === 0 && files.length === 0 ? (
             <EmptyState
-              icon={<Folder className="w-5 h-5" />}
+              icon={<Folder className="w-4 h-4" />}
               title="This folder is empty"
               description="Upload code snippets, architecture docs, or images, or organize work with folders."
               action={
-                <Button onClick={() => uploadRef.current?.click()}>
-                  <Upload className="w-4 h-4" /> Upload File
-                </Button>
+                canUploadFiles ? (
+                  <Button size="sm" onClick={() => uploadRef.current?.click()}>
+                    <Upload className="w-3.5 h-3.5" /> Upload File
+                  </Button>
+                ) : undefined
               }
             />
           ) : (
-            <div className="surface-card rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
+            <div className="surface-card rounded-[3px] overflow-hidden divide-y divide-[var(--border-subtle)]">
               {/* Folders */}
               {folders.map((fd) => (
                 <div
@@ -345,25 +391,29 @@ export function FilesPage() {
                     <span className="text-sm font-medium text-primary truncate">{fd.name}</span>
                   </button>
                   <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRenameTarget({ type: 'folder', id: fd.id, name: fd.name });
-                        setRenameValue(fd.name);
-                      }}
-                      aria-label={`Rename folder ${fd.name}`}
-                      className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-[var(--bg-elevated)] cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFolder(fd)}
-                      aria-label={`Delete folder ${fd.name}`}
-                      className="p-1.5 rounded-lg text-muted hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canUploadFiles && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenameTarget({ type: 'folder', id: fd.id, name: fd.name });
+                          setRenameValue(fd.name);
+                        }}
+                        aria-label={`Rename folder ${fd.name}`}
+                        className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {canDeleteFiles && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteFolder(fd)}
+                        aria-label={`Delete folder ${fd.name}`}
+                        className="p-1.5 rounded-lg text-muted hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -402,40 +452,48 @@ export function FilesPage() {
                     >
                       <Eye className="w-3.5 h-3.5" />
                     </button>
-                    <a
-                      href={getFileDownloadUrl(f.id, false)}
-                      aria-label={`Download ${f.name}`}
-                      className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-elevated)]"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => setShareFile(f)}
-                      aria-label={`Share ${f.name}`}
-                      className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-elevated)] cursor-pointer"
-                    >
-                      <Share2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRenameTarget({ type: 'file', id: f.id, name: f.name });
-                        setRenameValue(f.name);
-                      }}
-                      aria-label={`Rename ${f.name}`}
-                      className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-elevated)] cursor-pointer"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteFile(f)}
-                      aria-label={`Delete ${f.name}`}
-                      className="p-1.5 rounded-lg text-secondary hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {canDownloadFiles && (
+                      <a
+                        href={getFileDownloadUrl(f.id, false)}
+                        aria-label={`Download ${f.name}`}
+                        className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-elevated)]"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {(canDeleteFiles || f.uploaded_by_id === user?.id) && (
+                      <button
+                        type="button"
+                        onClick={() => setShareFile(f)}
+                        aria-label={`Share ${f.name}`}
+                        className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {(canUploadFiles || f.uploaded_by_id === user?.id) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRenameTarget({ type: 'file', id: f.id, name: f.name });
+                          setRenameValue(f.name);
+                        }}
+                        aria-label={`Rename ${f.name}`}
+                        className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {(canDeleteFiles || (f.uploaded_by_id === user?.id && canUploadFiles)) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteFile(f)}
+                        aria-label={`Delete ${f.name}`}
+                        className="p-1.5 rounded-lg text-secondary hover:text-rose-400 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

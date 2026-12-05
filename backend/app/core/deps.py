@@ -7,9 +7,10 @@ from sqlalchemy.orm import Session
 
 from app.core.security import decode_token
 from app.db.session import get_db
-from app.models.project import Project, ProjectMember
+from app.models.project import Project
 from app.models.user import User
 from app.models.workspace import Workspace, WorkspaceMember
+from app.services.rbac import get_effective_project_context, require_project_permission
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -99,24 +100,23 @@ def get_workspace_or_404(db: Session, workspace_id: str) -> Workspace:
 
 
 def verify_project_access(db: Session, project_id: str, user_id: str) -> tuple[Project, WorkspaceMember]:
-    project = get_project_or_404(db, project_id)
-    ws_member = get_workspace_membership(db, project.workspace_id, user_id)
-    # Check project membership if project has explicit members; workspace owners/admins always have access
-    if ws_member.role in ("owner", "admin"):
-        return project, ws_member
-    proj_member = (
-        db.query(ProjectMember)
-        .filter(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)
-        .first()
-    )
-    # In collaborative workspaces, members added to project or when project has no restricted list?
-    # Let's enforce ProjectMember OR workspace membership? Wait: prompt says:
-    # "Projects: create projects inside workspaces, project descriptions, members, activity feed and project settings."
-    # "Implement access control so users can only access workspaces and files they are authorised to access."
-    # Let's ensure project creators automatically add all or selected members, and require ProjectMember or owner/admin.
-    if not proj_member:
+    project, ws_member, _, _, allowed = get_effective_project_context(db, project_id, user_id)
+    if "view_project" not in allowed:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="You are not a member of this project",
+            detail="Permission denied: 'view_project' required",
         )
     return project, ws_member
+
+
+__all__ = [
+    "get_current_user",
+    "get_workspace_membership",
+    "require_workspace_admin",
+    "require_workspace_owner",
+    "get_project_or_404",
+    "get_workspace_or_404",
+    "verify_project_access",
+    "get_effective_project_context",
+    "require_project_permission",
+]

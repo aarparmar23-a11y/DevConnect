@@ -1,10 +1,12 @@
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, verify_project_access
+from app.core.deps import get_current_user, require_project_permission
 from app.db.session import get_db
+from app.models.notification import Notification
 from app.models.task import Task, TaskComment, TaskLabel
 from app.models.user import User
 from app.schemas.core import UserSummary
@@ -14,10 +16,16 @@ from app.schemas.domain import (
     TaskCreateIn,
     TaskLabelCreateIn,
     TaskLabelOut,
+    TaskLabelUpdateIn,
     TaskOut,
     TaskUpdateIn,
 )
 from app.services.activity import create_notification, record_activity
+from app.services.realtime import (
+    broadcast_project_event,
+    push_notification_ws,
+    resolve_mentioned_project_users,
+)
 
 router = APIRouter(tags=["tasks"])
 
@@ -61,11 +69,12 @@ def list_tasks(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     priority: Optional[str] = Query(default=None),
     assignee_id: Optional[str] = Query(default=None),
+    label: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
+    require_project_permission(db, project_id, current_user.id, "view_tasks")
     query = db.query(Task).filter(Task.project_id == project_id)
     if status_filter:
         query = query.filter(Task.status == status_filter)
@@ -77,6 +86,13 @@ def list_tasks(
         query = query.filter(Task.title.ilike(f"%{q.strip()}%"))
 
     tasks = query.order_by(Task.position.asc(), Task.created_at.desc()).all()
+    if label:
+        target_label = label.strip().lower()
+        tasks = [
+            t
+            for t in tasks
+            if any((lb or "").strip().lower() == target_label for lb in (t.labels or []))
+        ]
     return [_serialize_task(db, t) for t in tasks]
 
 
@@ -87,7 +103,13 @@ def create_task(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _ = verify_project_access(db, project_id, current_user.id)
+    proj, _, _, _, allowed = require_project_permission(
+        db, project_id, current_user.id, "create_tasks"
+    )
+    if payload.assignee_id and "assign_tasks" not in allowed:
+        raise HTTPException(
+            status_code=403, detail="Permission denied: 'assign_tasks' is required to assign tasks"
+        )
     max_pos = db.query(Task).filter(Task.project_id == project_id, Task.status == payload.status).count()
 
     task = Task(
@@ -116,22 +138,29 @@ def create_task(
         entity_type="task",
         entity_id=task.id,
     )
+    notifs: list[Notification] = []
     if task.assignee_id and task.assignee_id != current_user.id:
-        create_notification(
-            db,
-            user_id=task.assignee_id,
-            workspace_id=proj.workspace_id,
-            project_id=project_id,
-            actor_id=current_user.id,
-            type="task_assigned",
-            title="New task assigned to you",
-            body=f"{current_user.full_name} assigned '{task.title}' to you.",
-            link=f"/app/projects/{project_id}/tasks",
+        notifs.append(
+            create_notification(
+                db,
+                user_id=task.assignee_id,
+                workspace_id=proj.workspace_id,
+                project_id=project_id,
+                actor_id=current_user.id,
+                type="task_assigned",
+                title="New task assigned to you",
+                body=f"{current_user.full_name} assigned '{task.title}' to you.",
+                link=f"/app/projects/{project_id}/tasks",
+            )
         )
 
     db.commit()
     db.refresh(task)
-    return _serialize_task(db, task)
+    out = _serialize_task(db, task)
+    for n in notifs:
+        push_notification_ws(n, actor=current_user)
+    broadcast_project_event(project_id, "task:created", {"task": out.model_dump(mode="json")})
+    return out
 
 
 @router.patch("/tasks/{task_id}", response_model=TaskOut)
@@ -144,16 +173,41 @@ def update_task(
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    verify_project_access(db, task.project_id, current_user.id)
+    _, _, _, _, allowed = require_project_permission(
+        db, task.project_id, current_user.id, "view_tasks"
+    )
+
+    data = payload.model_dump(exclude_unset=True)
+    if "assignee_id" in data and data["assignee_id"] == "":
+        data["assignee_id"] = None
+
+    is_owner_of_task = task.reporter_id == current_user.id or task.assignee_id == current_user.id
+    can_edit_content = "edit_all_tasks" in allowed or ("edit_own_tasks" in allowed and is_owner_of_task)
+
+    if "status" in data and data["status"] != task.status and "change_task_status" not in allowed:
+        raise HTTPException(status_code=403, detail="Permission denied: 'change_task_status' required")
+    if "assignee_id" in data and data["assignee_id"] != task.assignee_id and "assign_tasks" not in allowed:
+        raise HTTPException(status_code=403, detail="Permission denied: 'assign_tasks' required")
+    if "labels" in data and data["labels"] != (task.labels or []):
+        if "manage_labels" not in allowed and not can_edit_content:
+            raise HTTPException(status_code=403, detail="Permission denied to update task labels")
+    for field in ("title", "description", "priority", "due_date"):
+        if field in data and data[field] != getattr(task, field) and not can_edit_content:
+            raise HTTPException(
+                status_code=403,
+                detail="Permission denied: 'edit_all_tasks' or 'edit_own_tasks' required",
+            )
+    if "position" in data and "change_task_status" not in allowed and not can_edit_content:
+        raise HTTPException(status_code=403, detail="Permission denied to reorder task")
 
     prev_status = task.status
     prev_assignee = task.assignee_id
 
-    data = payload.model_dump(exclude_unset=True)
     for k, v in data.items():
-        if k == "assignee_id" and v == "":
-            v = None
         setattr(task, k, v)
+
+    notifs: list[Notification] = []
+    notified_users: set[str] = {current_user.id}
 
     if payload.status and payload.status != prev_status:
         record_activity(
@@ -166,23 +220,47 @@ def update_task(
             entity_type="task",
             entity_id=task.id,
         )
+        for uid in (task.assignee_id, task.reporter_id):
+            if uid and uid not in notified_users:
+                notified_users.add(uid)
+                notifs.append(
+                    create_notification(
+                        db,
+                        user_id=uid,
+                        workspace_id=task.workspace_id,
+                        project_id=task.project_id,
+                        actor_id=current_user.id,
+                        type="task_status",
+                        title=f"Task moved to {STATUS_LABELS.get(task.status, task.status)}",
+                        body=f"{current_user.full_name} moved '{task.title}' to {STATUS_LABELS.get(task.status, task.status)}.",
+                        link=f"/app/projects/{task.project_id}/tasks",
+                    )
+                )
 
     if "assignee_id" in data and task.assignee_id and task.assignee_id != prev_assignee and task.assignee_id != current_user.id:
-        create_notification(
-            db,
-            user_id=task.assignee_id,
-            workspace_id=task.workspace_id,
-            project_id=task.project_id,
-            actor_id=current_user.id,
-            type="task_assigned",
-            title="Task assigned to you",
-            body=f"{current_user.full_name} assigned '{task.title}' to you.",
-            link=f"/app/projects/{task.project_id}/tasks",
+        notifs.append(
+            create_notification(
+                db,
+                user_id=task.assignee_id,
+                workspace_id=task.workspace_id,
+                project_id=task.project_id,
+                actor_id=current_user.id,
+                type="task_assigned",
+                title="Task assigned to you",
+                body=f"{current_user.full_name} assigned '{task.title}' to you.",
+                link=f"/app/projects/{task.project_id}/tasks",
+            )
         )
 
     db.commit()
     db.refresh(task)
-    return _serialize_task(db, task)
+    out = _serialize_task(db, task)
+    for n in notifs:
+        push_notification_ws(n, actor=current_user)
+    broadcast_project_event(
+        task.project_id, "task:updated", {"task": out.model_dump(mode="json")}
+    )
+    return out
 
 
 @router.delete("/tasks/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -194,9 +272,21 @@ def delete_task(
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    verify_project_access(db, task.project_id, current_user.id)
+    require_project_permission(db, task.project_id, current_user.id, "delete_tasks")
+    project_id = task.project_id
+    record_activity(
+        db,
+        workspace_id=task.workspace_id,
+        project_id=project_id,
+        actor_id=current_user.id,
+        action_type="task.deleted",
+        summary=f"{current_user.full_name} deleted task '{task.title}'",
+        entity_type="task",
+        entity_id=task_id,
+    )
     db.delete(task)
     db.commit()
+    broadcast_project_event(project_id, "task:deleted", {"task_id": task_id})
 
 
 @router.get("/tasks/{task_id}/comments", response_model=List[TaskCommentOut])
@@ -208,7 +298,7 @@ def list_task_comments(
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    verify_project_access(db, task.project_id, current_user.id)
+    require_project_permission(db, task.project_id, current_user.id, "view_tasks")
     comments = (
         db.query(TaskComment)
         .filter(TaskComment.task_id == task_id)
@@ -241,7 +331,7 @@ def add_task_comment(
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    verify_project_access(db, task.project_id, current_user.id)
+    require_project_permission(db, task.project_id, current_user.id, "comment_on_tasks")
 
     comment = TaskComment(
         task_id=task_id,
@@ -249,20 +339,54 @@ def add_task_comment(
         content=payload.content.strip(),
     )
     db.add(comment)
-    if task.assignee_id and task.assignee_id != current_user.id:
-        create_notification(
-            db,
-            user_id=task.assignee_id,
-            workspace_id=task.workspace_id,
-            project_id=task.project_id,
-            actor_id=current_user.id,
-            type="task_assigned",
-            title=f"Comment on '{task.title}'",
-            body=f"{current_user.full_name}: {comment.content[:120]}",
-            link=f"/app/projects/{task.project_id}/tasks",
-        )
+    notifs: list[Notification] = []
+    notified: set[str] = {current_user.id}
+
+    mentioned = resolve_mentioned_project_users(
+        db, task.project_id, comment.content, exclude_user_id=current_user.id
+    )
+    for mu in mentioned:
+        if mu.id not in notified:
+            notified.add(mu.id)
+            notifs.append(
+                create_notification(
+                    db,
+                    user_id=mu.id,
+                    workspace_id=task.workspace_id,
+                    project_id=task.project_id,
+                    actor_id=current_user.id,
+                    type="mention",
+                    title=f"Mentioned in '{task.title}'",
+                    body=f"{current_user.full_name} mentioned you: {comment.content[:120]}",
+                    link=f"/app/projects/{task.project_id}/tasks",
+                )
+            )
+
+    for uid in (task.assignee_id, task.reporter_id):
+        if uid and uid not in notified:
+            notified.add(uid)
+            notifs.append(
+                create_notification(
+                    db,
+                    user_id=uid,
+                    workspace_id=task.workspace_id,
+                    project_id=task.project_id,
+                    actor_id=current_user.id,
+                    type="task_comment",
+                    title=f"Comment on '{task.title}'",
+                    body=f"{current_user.full_name}: {comment.content[:120]}",
+                    link=f"/app/projects/{task.project_id}/tasks",
+                )
+            )
     db.commit()
     db.refresh(comment)
+    for n in notifs:
+        push_notification_ws(n, actor=current_user)
+    broadcast_project_event(
+        task.project_id,
+        "task:updated",
+        {"task": _serialize_task(db, task).model_dump(mode="json")},
+    )
     return TaskCommentOut(
         id=comment.id,
         task_id=comment.task_id,
@@ -279,8 +403,13 @@ def list_labels(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
-    labels = db.query(TaskLabel).filter(TaskLabel.project_id == project_id).all()
+    require_project_permission(db, project_id, current_user.id, "view_tasks")
+    labels = (
+        db.query(TaskLabel)
+        .filter(TaskLabel.project_id == project_id)
+        .order_by(TaskLabel.name.asc())
+        .all()
+    )
     return [TaskLabelOut.model_validate(lb) for lb in labels]
 
 
@@ -291,9 +420,102 @@ def create_label(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
-    lb = TaskLabel(project_id=project_id, name=payload.name.strip().lower(), color=payload.color)
+    require_project_permission(db, project_id, current_user.id, "manage_labels")
+    clean_name = payload.name.strip()
+    dup = (
+        db.query(TaskLabel)
+        .filter(
+            TaskLabel.project_id == project_id,
+            func.lower(TaskLabel.name) == clean_name.lower(),
+        )
+        .first()
+    )
+    if dup:
+        raise HTTPException(status_code=400, detail="A label with this name already exists")
+    lb = TaskLabel(project_id=project_id, name=clean_name, color=payload.color)
     db.add(lb)
     db.commit()
     db.refresh(lb)
-    return TaskLabelOut.model_validate(lb)
+    out = TaskLabelOut.model_validate(lb)
+    broadcast_project_event(project_id, "label:created", {"label": out.model_dump(mode="json")})
+    return out
+
+
+@router.patch("/labels/{label_id}", response_model=TaskLabelOut)
+def update_label(
+    label_id: str,
+    payload: TaskLabelUpdateIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lb = db.get(TaskLabel, label_id)
+    if not lb:
+        raise HTTPException(status_code=404, detail="Label not found")
+    require_project_permission(db, lb.project_id, current_user.id, "manage_labels")
+
+    old_name = lb.name
+    if payload.name is not None:
+        clean_name = payload.name.strip()
+        dup = (
+            db.query(TaskLabel)
+            .filter(
+                TaskLabel.project_id == lb.project_id,
+                func.lower(TaskLabel.name) == clean_name.lower(),
+                TaskLabel.id != label_id,
+            )
+            .first()
+        )
+        if dup:
+            raise HTTPException(status_code=400, detail="Another label with this name already exists")
+        lb.name = clean_name
+        if clean_name != old_name:
+            project_tasks = db.query(Task).filter(Task.project_id == lb.project_id).all()
+            for t in project_tasks:
+                if t.labels:
+                    updated_labels = [
+                        clean_name if item.lower() == old_name.lower() else item
+                        for item in t.labels
+                    ]
+                    if updated_labels != t.labels:
+                        t.labels = updated_labels
+
+    if payload.color is not None:
+        lb.color = payload.color
+
+    db.commit()
+    db.refresh(lb)
+    out = TaskLabelOut.model_validate(lb)
+    broadcast_project_event(
+        lb.project_id,
+        "label:updated",
+        {"label": out.model_dump(mode="json"), "old_name": old_name},
+    )
+    return out
+
+
+@router.delete("/labels/{label_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_label(
+    label_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    lb = db.get(TaskLabel, label_id)
+    if not lb:
+        raise HTTPException(status_code=404, detail="Label not found")
+    require_project_permission(db, lb.project_id, current_user.id, "manage_labels")
+    project_id = lb.project_id
+    old_name = lb.name
+
+    project_tasks = db.query(Task).filter(Task.project_id == project_id).all()
+    for t in project_tasks:
+        if t.labels:
+            filtered = [item for item in t.labels if item.lower() != old_name.lower()]
+            if filtered != t.labels:
+                t.labels = filtered
+
+    db.delete(lb)
+    db.commit()
+    broadcast_project_event(
+        project_id, "label:deleted", {"label_id": label_id, "name": old_name}
+    )
+    return None

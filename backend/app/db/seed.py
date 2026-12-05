@@ -9,8 +9,9 @@ from app.models.file import FileActivity, FileItem, FilePermission, Folder
 from app.models.notification import Notification
 from app.models.project import ActivityLog, Project, ProjectMember
 from app.models.task import Task, TaskComment, TaskLabel
-from app.models.user import User
+from app.models.user import User, UserPresence
 from app.models.workspace import Workspace, WorkspaceMember
+from app.services.rbac import ensure_project_default_roles
 from app.services.storage import get_storage_backend
 
 
@@ -52,10 +53,16 @@ def seed_demo_data(db: Session) -> None:
         role_title="Backend & Platform Engineer",
         bio="FastAPI, PostgreSQL performance, and object storage pipelines.",
         status_text="In deep work",
-        presence_status="idle",
+        presence_status="away",
     )
     db.add_all([alex, maya, liam])
     db.flush()
+
+    db.add_all([
+        UserPresence(user_id=alex.id, manual_status="online", is_online=False),
+        UserPresence(user_id=maya.id, manual_status="online", is_online=False),
+        UserPresence(user_id=liam.id, manual_status="away", is_online=False),
+    ])
 
     # 2. Demo Workspace
     workspace = Workspace(
@@ -108,10 +115,11 @@ def seed_demo_data(db: Session) -> None:
     db.flush()
 
     for proj in (core_proj, ui_proj):
+        roles = ensure_project_default_roles(db, proj.id)
         db.add_all([
-            ProjectMember(project_id=proj.id, user_id=alex.id, role="lead"),
-            ProjectMember(project_id=proj.id, user_id=maya.id, role="member"),
-            ProjectMember(project_id=proj.id, user_id=liam.id, role="member"),
+            ProjectMember(project_id=proj.id, user_id=alex.id, role="owner", role_id=roles["owner"].id),
+            ProjectMember(project_id=proj.id, user_id=maya.id, role="admin", role_id=roles["admin"].id),
+            ProjectMember(project_id=proj.id, user_id=liam.id, role="developer", role_id=roles["developer"].id),
         ])
     db.flush()
 

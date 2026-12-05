@@ -17,7 +17,13 @@ class ConnectionManager:
         self.ws_meta: Dict[WebSocket, Dict[str, Any]] = {}
         self._lock = asyncio.Lock()
 
-    async def connect(self, websocket: WebSocket, user_id: str, workspace_ids: list[str]) -> None:
+    async def connect(
+        self,
+        websocket: WebSocket,
+        user_id: str,
+        workspace_ids: list[str],
+        status: str = "online",
+    ) -> None:
         await websocket.accept()
         async with self._lock:
             self.user_connections[user_id].add(websocket)
@@ -33,20 +39,25 @@ class ConnectionManager:
             *(
                 self.broadcast_to_workspace(
                     ws_id,
-                    {"type": "presence:update", "user_id": user_id, "status": "online"},
+                    {
+                        "type": "presence:update",
+                        "user_id": user_id,
+                        "status": status,
+                        "is_online": status != "offline",
+                    },
                 )
                 for ws_id in workspace_ids
             ),
             return_exceptions=True,
         )
 
-    async def disconnect(self, websocket: WebSocket) -> None:
+    async def disconnect(self, websocket: WebSocket) -> tuple[str | None, list[str]]:
         became_offline_workspaces: list[str] = []
-        user_id = None
+        user_id: str | None = None
         async with self._lock:
             meta = self.ws_meta.pop(websocket, None)
             if not meta:
-                return
+                return None, []
             user_id = meta["user_id"]
             self.user_connections[user_id].discard(websocket)
             for room in meta["rooms"]:
@@ -64,12 +75,18 @@ class ConnectionManager:
                 *(
                     self.broadcast_to_workspace(
                         ws_id,
-                        {"type": "presence:update", "user_id": user_id, "status": "offline"},
+                        {
+                            "type": "presence:update",
+                            "user_id": user_id,
+                            "status": "offline",
+                            "is_online": False,
+                        },
                     )
                     for ws_id in became_offline_workspaces
                 ),
                 return_exceptions=True,
             )
+        return user_id, became_offline_workspaces
 
     async def join_room(self, websocket: WebSocket, room_key: str) -> None:
         async with self._lock:

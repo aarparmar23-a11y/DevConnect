@@ -1,3 +1,5 @@
+export type PresenceStatus = 'online' | 'away' | 'busy' | 'dnd' | 'offline';
+
 export interface UserSummary {
   id: string;
   email: string;
@@ -6,7 +8,16 @@ export interface UserSummary {
   avatar_url?: string | null;
   role_title?: string | null;
   status_text?: string | null;
-  presence_status: 'online' | 'idle' | 'dnd' | 'offline';
+  presence_status: PresenceStatus | 'idle';
+}
+
+export interface UserSearchResult {
+  id: string;
+  username: string;
+  full_name: string;
+  avatar_url?: string | null;
+  role_title?: string | null;
+  presence_status: PresenceStatus | 'idle';
 }
 
 export interface UserProfile extends UserSummary {
@@ -72,15 +83,52 @@ export interface Project {
   member_count: number;
   task_count: number;
   channel_count: number;
+  current_user_role_name?: string | null;
+  current_user_role_color?: string | null;
+  current_user_permissions?: string[];
 }
 
 export interface ProjectMember {
   id: string;
   project_id: string;
   user_id: string;
-  role: 'lead' | 'member' | 'viewer';
+  role: string;
+  role_id?: string | null;
+  role_name?: string | null;
+  role_color?: string | null;
   added_at: string;
   user: UserSummary;
+}
+
+export interface ProjectRole {
+  id: string;
+  project_id: string;
+  name: string;
+  slug: string;
+  color: string;
+  is_system: boolean;
+  is_owner: boolean;
+  position: number;
+  permissions: Record<string, boolean>;
+  member_count: number;
+}
+
+export interface ProjectInvitation {
+  id: string;
+  project_id: string;
+  project_name?: string | null;
+  workspace_id: string;
+  invited_user_id?: string | null;
+  invited_username?: string | null;
+  invited_email?: string | null;
+  role_id?: string | null;
+  role_name: string;
+  token: string;
+  status: string;
+  expires_at: string;
+  created_at: string;
+  inviter?: UserSummary | null;
+  invited_user?: UserSearchResult | null;
 }
 
 export interface ActivityLog {

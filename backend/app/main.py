@@ -1,5 +1,7 @@
+import asyncio
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 
 import jwt
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -9,12 +11,14 @@ from sqlalchemy import text
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
+from app.core.deps import get_effective_project_context, get_workspace_membership
 from app.core.logging import logger
 from app.core.security import decode_token
 from app.db.seed import seed_demo_data
 from app.db.session import SessionLocal, engine
 from app.models import Base
-from app.models.user import User
+from app.models.chat import Channel, DirectMessageThread
+from app.models.user import User, UserPresence
 from app.models.workspace import WorkspaceMember
 from app.services.websocket import ws_manager
 
@@ -125,11 +129,144 @@ app.include_router(api_router, prefix=settings.API_V1_PREFIX)
 def get_workspace_presence(workspace_id: str, token: str = Query(...)):
     try:
         payload = decode_token(token, expected_type="access")
-        if not payload.get("sub"):
+        user_id = payload.get("sub")
+        if not user_id:
             raise HTTPException(status_code=401, detail="Invalid token")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
-    return {"online_user_ids": ws_manager.get_online_users(workspace_id)}
+
+    online_ids = ws_manager.get_online_users(workspace_id)
+    statuses: dict[str, str] = {}
+    db = SessionLocal()
+    try:
+        get_workspace_membership(db, workspace_id, user_id)
+        rows = (
+            db.query(User)
+            .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+            .filter(WorkspaceMember.workspace_id == workspace_id)
+            .all()
+        )
+        for u in rows:
+            pres = db.get(UserPresence, u.id)
+            if u.id in online_ids:
+                statuses[u.id] = pres.manual_status if pres else (u.presence_status or "online")
+            else:
+                statuses[u.id] = "offline" if (not pres or not pres.is_online) else (u.presence_status or "online")
+    finally:
+        db.close()
+
+    return {"online_user_ids": online_ids, "statuses": statuses}
+
+
+def _can_join_ws_room(user_id: str, room: str) -> bool:
+    if ":" not in room:
+        return False
+    kind, target_id = room.split(":", 1)
+    db = SessionLocal()
+    try:
+        if kind == "project":
+            get_effective_project_context(db, target_id, user_id)
+            return True
+        if kind == "channel":
+            ch = db.get(Channel, target_id)
+            if not ch:
+                return False
+            if ch.project_id:
+                get_effective_project_context(db, ch.project_id, user_id)
+            else:
+                get_workspace_membership(db, ch.workspace_id, user_id)
+            return True
+        if kind == "dm":
+            thread = db.get(DirectMessageThread, target_id)
+            return bool(thread and user_id in (thread.user_a_id, thread.user_b_id))
+        return False
+    except HTTPException:
+        return False
+    finally:
+        db.close()
+
+
+def _persist_ws_connect_presence(user_id: str) -> tuple[list[str], str, str] | None:
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        if not user or not user.is_active:
+            return None
+        ws_ids = [
+            m.workspace_id
+            for m in db.query(WorkspaceMember).filter(WorkspaceMember.user_id == user_id).all()
+        ]
+        now = datetime.now(timezone.utc)
+        pres = db.get(UserPresence, user_id)
+        if not pres:
+            pres = UserPresence(
+                user_id=user_id,
+                manual_status=user.presence_status or "online",
+                is_online=True,
+                last_seen_at=now,
+            )
+            db.add(pres)
+        else:
+            pres.is_online = True
+            pres.last_seen_at = now
+        effective = pres.manual_status if pres.manual_status in ("online", "away", "busy", "dnd", "offline") else "online"
+        user.presence_status = effective
+        user_name = user.full_name
+        db.commit()
+        return ws_ids, user_name, effective
+    finally:
+        db.close()
+
+
+def _persist_ws_status_change(user_id: str, new_status: str) -> list[str]:
+    if new_status == "idle":
+        new_status = "away"
+    if new_status not in ("online", "away", "busy", "dnd", "offline"):
+        return []
+    db = SessionLocal()
+    try:
+        user = db.get(User, user_id)
+        if not user:
+            return []
+        now = datetime.now(timezone.utc)
+        pres = db.get(UserPresence, user_id)
+        if not pres:
+            pres = UserPresence(
+                user_id=user_id,
+                manual_status=new_status,
+                is_online=new_status != "offline",
+                last_seen_at=now,
+            )
+            db.add(pres)
+        else:
+            pres.manual_status = new_status
+            pres.last_seen_at = now
+            pres.is_online = new_status != "offline"
+        user.presence_status = new_status
+        ws_ids = [
+            m.workspace_id
+            for m in db.query(WorkspaceMember).filter(WorkspaceMember.user_id == user_id).all()
+        ]
+        db.commit()
+        return ws_ids
+    finally:
+        db.close()
+
+
+def _persist_ws_disconnect(user_id: str) -> None:
+    db = SessionLocal()
+    try:
+        now = datetime.now(timezone.utc)
+        pres = db.get(UserPresence, user_id)
+        if pres:
+            pres.is_online = False
+            pres.last_seen_at = now
+        user = db.get(User, user_id)
+        if user:
+            user.presence_status = "offline"
+        db.commit()
+    finally:
+        db.close()
 
 
 @app.websocket("/ws")
@@ -144,22 +281,14 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)):
         await websocket.close(code=4001)
         return
 
-    db = SessionLocal()
-    try:
-        user = db.get(User, user_id)
-        if not user or not user.is_active:
-            await websocket.close(code=4001)
-            return
-        ws_ids = [
-            m.workspace_id
-            for m in db.query(WorkspaceMember).filter(WorkspaceMember.user_id == user_id).all()
-        ]
-        user_name = user.full_name
-    finally:
-        db.close()
+    conn_info = _persist_ws_connect_presence(user_id)
+    if not conn_info:
+        await websocket.close(code=4001)
+        return
+    ws_ids, user_name, initial_status = conn_info
 
-    await ws_manager.connect(websocket, user_id, ws_ids)
-    await websocket.send_json({"type": "connected", "user_id": user_id})
+    await ws_manager.connect(websocket, user_id, ws_ids, status=initial_status)
+    await websocket.send_json({"type": "connected", "user_id": user_id, "status": initial_status})
 
     try:
         while True:
@@ -167,9 +296,40 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)):
             event = data.get("type")
             room = data.get("room")
             if event == "room:join" and isinstance(room, str):
-                await ws_manager.join_room(websocket, room)
+                if _can_join_ws_room(user_id, room):
+                    await ws_manager.join_room(websocket, room)
+                else:
+                    await websocket.send_json({"type": "error", "detail": "Unauthorized room", "room": room})
             elif event == "room:leave" and isinstance(room, str):
                 await ws_manager.leave_room(websocket, room)
+            elif event == "presence:status" and isinstance(data.get("status"), str):
+                new_st = "away" if data["status"] == "idle" else data["status"]
+                target_ws_ids = _persist_ws_status_change(user_id, new_st)
+                if target_ws_ids:
+                    await asyncio.gather(
+                        *(
+                            ws_manager.broadcast_to_workspace(
+                                wid,
+                                {
+                                    "type": "presence:update",
+                                    "user_id": user_id,
+                                    "status": new_st,
+                                    "is_online": new_st != "offline",
+                                },
+                            )
+                            for wid in target_ws_ids
+                        ),
+                        return_exceptions=True,
+                    )
+            elif event == "presence:heartbeat":
+                db = SessionLocal()
+                try:
+                    pres = db.get(UserPresence, user_id)
+                    if pres:
+                        pres.last_seen_at = datetime.now(timezone.utc)
+                        db.commit()
+                finally:
+                    db.close()
             elif event in ("typing:start", "typing:stop") and isinstance(room, str):
                 await ws_manager.broadcast_to_room(
                     room,
@@ -184,7 +344,11 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)):
             elif event == "ping":
                 await websocket.send_json({"type": "pong"})
     except WebSocketDisconnect:
-        await ws_manager.disconnect(websocket)
+        disc_uid, offline_ws = await ws_manager.disconnect(websocket)
+        if disc_uid and offline_ws:
+            _persist_ws_disconnect(disc_uid)
     except Exception as exc:
         logger.debug("WebSocket error for user %s: %s", user_id, exc)
-        await ws_manager.disconnect(websocket)
+        disc_uid, offline_ws = await ws_manager.disconnect(websocket)
+        if disc_uid and offline_ws:
+            _persist_ws_disconnect(disc_uid)

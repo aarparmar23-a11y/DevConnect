@@ -1,6 +1,7 @@
 from app.db.base import Base
-from app.models.user import PasswordResetToken, RefreshToken, User
+from app.models.user import PasswordResetToken, RefreshToken, User, UserPresence
 from app.models.workspace import Workspace, WorkspaceInvitation, WorkspaceMember
+from app.models.role import ProjectInvitation, ProjectRole, RolePermission
 from app.models.project import ActivityLog, Project, ProjectMember
 from app.models.chat import (
     Channel,
@@ -19,6 +20,7 @@ from app.models.notification import Notification
 __all__ = [
     "Base",
     "User",
+    "UserPresence",
     "RefreshToken",
     "PasswordResetToken",
     "Workspace",
@@ -26,6 +28,9 @@ __all__ = [
     "WorkspaceInvitation",
     "Project",
     "ProjectMember",
+    "ProjectRole",
+    "RolePermission",
+    "ProjectInvitation",
     "ActivityLog",
     "Channel",
     "ChannelReadState",
