@@ -228,7 +228,7 @@ export function AppShell() {
             {!collapsed && <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" />}
           </button>
 
-          {!isMobileDrawer && (
+          {!isMobileDrawer ? (
             <button
               type="button"
               onClick={toggleSidebar}
@@ -242,6 +242,15 @@ export function AppShell() {
               ) : (
                 <PanelLeftClose className="w-3.5 h-3.5" />
               )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Close navigation menu"
+              className="p-1.5 rounded-[3px] text-secondary hover:text-primary hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
             </button>
           )}
 

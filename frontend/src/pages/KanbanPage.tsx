@@ -342,10 +342,13 @@ export function KanbanPage() {
         method: 'POST',
         body: JSON.stringify({ content: commentText }),
       });
-      setComments((prev) => [...prev, c]);
+      const nextComments = comments.some((item) => item.id === c.id)
+        ? comments
+        : [...comments, c];
+      setComments(nextComments);
       setTasks((prev) =>
         prev.map((t) =>
-          t.id === viewTask.id ? { ...t, comment_count: t.comment_count + 1 } : t
+          t.id === viewTask.id ? { ...t, comment_count: nextComments.length } : t
         )
       );
       setCommentText('');

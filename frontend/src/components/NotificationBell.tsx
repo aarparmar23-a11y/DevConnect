@@ -19,6 +19,8 @@ export function NotificationBell() {
     const unsub = subscribe((ev) => {
       if (ev.type === 'notification:new') loadCount();
     });
+    const onLocalChange = () => loadCount();
+    window.addEventListener('devspace:notifications-changed', onLocalChange);
     // Only poll as a fallback when WebSocket is disconnected
     let timer: number | undefined;
     if (!connected) {
@@ -26,6 +28,7 @@ export function NotificationBell() {
     }
     return () => {
       if (timer) clearInterval(timer);
+      window.removeEventListener('devspace:notifications-changed', onLocalChange);
       unsub();
     };
   }, [connected, subscribe]);

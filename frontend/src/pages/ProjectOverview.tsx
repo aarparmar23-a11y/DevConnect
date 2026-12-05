@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
@@ -136,6 +136,8 @@ export function ProjectOverview() {
 
   // Roles state
   const [selectedRoleId, setSelectedRoleId] = useState<string>('');
+  const selectedRoleIdRef = useRef<string>('');
+  selectedRoleIdRef.current = selectedRoleId;
   const [roleNameDraft, setRoleNameDraft] = useState('');
   const [roleColorDraft, setRoleColorDraft] = useState('#7c3aed');
   const [rolePermsDraft, setRolePermsDraft] = useState<Record<string, boolean>>({});
@@ -150,6 +152,8 @@ export function ProjectOverview() {
   const [searchResults, setSearchResults] = useState<UserSearchResult[]>([]);
   const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(null);
   const [inviteRoleId, setInviteRoleId] = useState<string>('');
+  const inviteRoleIdRef = useRef<string>('');
+  inviteRoleIdRef.current = inviteRoleId;
   const [inviting, setInviting] = useState(false);
 
   const perms = new Set(project?.current_user_permissions || []);
@@ -183,11 +187,11 @@ export function ProjectOverview() {
         setEditDesc(p.description || '');
         setEditReadme(p.readme || '');
 
-        if (!inviteRoleId && rList.length > 0) {
+        if (!inviteRoleIdRef.current && rList.length > 0) {
           const defRole = rList.find((r) => r.slug === 'developer') || rList.find((r) => r.slug === 'member') || rList[0];
           setInviteRoleId(defRole.id);
         }
-        if (rList.length > 0 && !selectedRoleId) {
+        if (rList.length > 0 && !selectedRoleIdRef.current) {
           const initial = rList[0];
           setSelectedRoleId(initial.id);
           setRoleNameDraft(initial.name);
@@ -548,7 +552,7 @@ export function ProjectOverview() {
               ? 'Settings, Roles & Labels'
               : 'Roles & Labels'}
           </Button>
-          {(isWsAdmin || isOwnerRole) && (
+          {canEditSettings && (isWsAdmin || isOwnerRole) && (
             <Button variant="danger" size="sm" onClick={handleDeleteProject}>
               <Trash2 className="w-3.5 h-3.5" />
               Delete

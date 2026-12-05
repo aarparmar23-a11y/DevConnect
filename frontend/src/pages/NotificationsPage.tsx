@@ -47,12 +47,14 @@ export function NotificationsPage() {
   const markRead = async (id: string, link?: string | null) => {
     await apiFetch(`/notifications/${id}/read`, { method: 'POST' });
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    window.dispatchEvent(new Event('devspace:notifications-changed'));
     if (link) navigate(link);
   };
 
   const markAll = async () => {
     await apiFetch('/notifications/read-all', { method: 'POST' });
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    window.dispatchEvent(new Event('devspace:notifications-changed'));
     pushToast('All notifications marked as read', 'success');
   };
 
