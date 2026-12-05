@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Monitor, Moon, Sun, Terminal, Trash2, UserPlus } from 'lucide-react';
+import { Monitor, Moon, Sparkles, Sun, Trash2, UserPlus } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme, ThemeChoice } from '../contexts/ThemeContext';
