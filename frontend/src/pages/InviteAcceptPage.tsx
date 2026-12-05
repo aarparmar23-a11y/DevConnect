@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, Layers, XCircle } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
@@ -104,18 +104,18 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
         </div>
 
         {user ? (
-          <div className="flex justify-center gap-3">
+          <div className="flex gap-2.5 pt-2">
             <Button variant="secondary" onClick={handleDecline} disabled={loading}>
-              <XCircle className="w-4 h-4" />
+              <XCircle className="w-3.5 h-3.5" />
               Decline
             </Button>
             <Button onClick={handleAccept} loading={loading}>
-              <CheckCircle2 className="w-4 h-4" />
+              <CheckCircle2 className="w-3.5 h-3.5" />
               Accept Invitation
             </Button>
           </div>
         ) : (
-          <div className="flex justify-center gap-3">
+          <div className="flex gap-2.5 pt-2">
             <Link to="/login">
               <Button>Sign In to Accept</Button>
             </Link>

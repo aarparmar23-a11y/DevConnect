@@ -692,7 +692,7 @@ export function ChatPage() {
             return (
               <div
                 key={m.id}
-                className={`group relative flex items-start gap-3 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-surface)] transition-colors ${
+                className={`group relative flex items-start gap-3 px-2.5 py-2 rounded-[3px] hover:bg-[var(--bg-surface)] transition-colors ${
                   isSending ? 'opacity-70' : ''
                 }`}
               >

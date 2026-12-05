@@ -36,11 +36,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-xl surface-elevated shadow-xl text-sm animate-[fadeIn_150ms_ease-out]"
+            className="pointer-events-auto flex items-start gap-2.5 px-3.5 py-2.5 rounded-[3px] surface-elevated border-[var(--border-strong)] text-xs animate-[fadeIn_150ms_ease-out]"
           >
-            {t.kind === 'success' && <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />}
-            {t.kind === 'error' && <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-500" />}
-            {t.kind === 'info' && <Info className="w-4 h-4 shrink-0 mt-0.5 text-indigo-400" />}
+            {t.kind === 'success' && <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--success)]" />}
+            {t.kind === 'error' && <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--danger)]" />}
+            {t.kind === 'info' && <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--accent)]" />}
             <span className="flex-1 text-primary leading-snug">{t.message}</span>
             <button
               type="button"

@@ -333,7 +333,7 @@ export function EmptyState({
         {icon}
       </div>
       <h3 className="text-sm font-semibold text-primary mb-1">{title}</h3>
-      <p className="text-xs text-secondary max-w-sm mb-4 leading-relaxed">{description}</p>
+      <p className="text-xs text-secondary max-w-md mb-4 leading-relaxed">{description}</p>
       {action}
     </div>
   );

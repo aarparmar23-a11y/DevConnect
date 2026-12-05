@@ -38,7 +38,7 @@ export function WorkspaceDashboard() {
   const [projName, setProjName] = useState('');
   const [projKey, setProjKey] = useState('');
   const [projDesc, setProjDesc] = useState('');
-  const [projColor, setProjColor] = useState('#6366f1');
+  const [projColor, setProjColor] = useState('#1a56a8');
   const [creatingProj, setCreatingProj] = useState(false);
 
   const [inviteOpen, setInviteOpen] = useState(false);

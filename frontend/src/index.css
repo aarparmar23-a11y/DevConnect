@@ -51,7 +51,6 @@
     color-scheme: light;
   }
 
-  /* Fallback for browsers without light-dark() */
   @supports not (color: light-dark(white, black)) {
     :root {
       --bg-canvas: #f6f5f1;

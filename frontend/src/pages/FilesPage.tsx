@@ -287,10 +287,10 @@ export function FilesPage() {
   };
 
   const getFileIcon = (f: FileItem) => {
-    if (f.mime_type.startsWith('image/')) return <ImageIcon className="w-4 h-4 text-emerald-400" />;
+    if (f.mime_type.startsWith('image/')) return <ImageIcon className="w-4 h-4 text-[var(--success)]" />;
     if (/\.(ts|tsx|js|py|json|yaml|yml|sql|html|css)$/i.test(f.name))
-      return <FileCode className="w-4 h-4 text-indigo-400" />;
-    return <FileText className="w-4 h-4 text-amber-400" />;
+      return <FileCode className="w-4 h-4 text-[var(--accent)]" />;
+    return <FileText className="w-4 h-4 text-[var(--warning)]" />;
   };
 
   return (

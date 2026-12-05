@@ -686,9 +686,9 @@ export function ProjectOverview() {
           {/* AI Readiness Card */}
           <div className="surface-card rounded-[3px] p-5 space-y-2.5">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-                <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-                AI Assistant Module (Ollama-Ready)
+              <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+                <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Local Ollama Runtime
               </div>
               <Badge tone={aiStatus?.connected ? 'success' : 'neutral'}>
                 {aiStatus?.connected ? 'Connected' : 'Standby'}

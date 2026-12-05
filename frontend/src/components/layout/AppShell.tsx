@@ -65,12 +65,10 @@ export function AppShell() {
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
 
-  // Create workspace form
   const [wsName, setWsName] = useState('');
   const [wsDesc, setWsDesc] = useState('');
   const [wsCreating, setWsCreating] = useState(false);
 
-  // Create project form
   const [projName, setProjName] = useState('');
   const [projKey, setProjKey] = useState('');
   const [projDesc, setProjDesc] = useState('');
@@ -127,7 +125,6 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Detect active project from URL
   const projectMatch = location.pathname.match(/\/app\/projects\/([^/]+)/);
   const activeProjectId = projectMatch ? projectMatch[1] : null;
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;

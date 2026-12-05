@@ -133,10 +133,10 @@ export function NotificationsPage() {
             size="sm"
             onClick={() => setUnreadOnly((v) => !v)}
           >
-            {unreadOnly ? 'Showing Unread' : 'All Notifications'}
+            {unreadOnly ? 'Unread Only' : 'All'}
           </Button>
           <Button variant="secondary" size="sm" onClick={markAll}>
-            <CheckCheck className="w-4 h-4" />
+            <CheckCheck className="w-3.5 h-3.5" />
             Mark All Read
           </Button>
         </div>
@@ -146,7 +146,7 @@ export function NotificationsPage() {
         <SkeletonList rows={4} />
       ) : items.length === 0 ? (
         <EmptyState
-          icon={<Bell className="w-5 h-5" />}
+          icon={<Bell className="w-4 h-4" />}
           title="All caught up"
           description={
             unreadOnly
