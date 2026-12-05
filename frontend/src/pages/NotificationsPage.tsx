@@ -45,11 +45,12 @@ export function NotificationsPage() {
 
   return (
     <div className="p-5 md:p-7 max-w-4xl mx-auto space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">Notifications Centre</h1>
+          <div className="kicker mb-1">Inbox</div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">Notifications</h1>
           <p className="text-xs text-secondary mt-0.5">
-            Stay up to date on replies, invitations, task assignments, file shares, and GitHub events.
+            Replies, invitations, task assignments, file shares, and GitHub events.
           </p>
         </div>
 
@@ -59,10 +60,10 @@ export function NotificationsPage() {
             size="sm"
             onClick={() => setUnreadOnly((v) => !v)}
           >
-            {unreadOnly ? 'Showing Unread' : 'All Notifications'}
+            {unreadOnly ? 'Unread Only' : 'All'}
           </Button>
           <Button variant="secondary" size="sm" onClick={markAll}>
-            <CheckCheck className="w-4 h-4" />
+            <CheckCheck className="w-3.5 h-3.5" />
             Mark All Read
           </Button>
         </div>
@@ -72,7 +73,7 @@ export function NotificationsPage() {
         <SkeletonList rows={4} />
       ) : items.length === 0 ? (
         <EmptyState
-          icon={<Bell className="w-5 h-5" />}
+          icon={<Bell className="w-4 h-4" />}
           title="All caught up"
           description={
             unreadOnly
@@ -81,12 +82,12 @@ export function NotificationsPage() {
           }
         />
       ) : (
-        <div className="surface-card rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
+        <div className="surface-card rounded-[3px] overflow-hidden divide-y divide-[var(--border-subtle)]">
           {items.map((n) => (
             <div
               key={n.id}
               className={`p-4 flex items-start justify-between gap-4 transition-colors ${
-                n.is_read ? 'opacity-75' : 'bg-[var(--accent-soft)]/30'
+                n.is_read ? 'opacity-70' : 'border-l-2 border-l-[var(--accent)] bg-[var(--bg-surface)]'
               }`}
             >
               <button
@@ -95,12 +96,12 @@ export function NotificationsPage() {
                 className="text-left flex-1 min-w-0 cursor-pointer"
               >
                 <div className="flex items-center gap-2 mb-1">
-                  {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
-                  <span className="text-sm font-semibold text-primary">{n.title}</span>
-                  <Badge className="capitalize">{n.type.replace('_', ' ')}</Badge>
+                  {!n.is_read && <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />}
+                  <span className="text-[13px] font-semibold text-primary">{n.title}</span>
+                  <Badge className="uppercase">{n.type.replace('_', ' ')}</Badge>
                 </div>
                 <p className="text-xs text-secondary leading-relaxed">{n.body}</p>
-                <span className="text-[11px] text-muted mt-1 block">
+                <span className="text-[10px] font-mono text-muted mt-1.5 block tabular-nums">
                   {new Date(n.created_at).toLocaleString()}
                 </span>
               </button>
@@ -110,9 +111,9 @@ export function NotificationsPage() {
                   type="button"
                   onClick={() => markRead(n.id)}
                   aria-label="Mark as read"
-                  className="p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-secondary hover:text-primary cursor-pointer"
+                  className="p-1.5 rounded-[3px] hover:bg-[var(--bg-hover)] text-secondary hover:text-primary cursor-pointer"
                 >
-                  <Check className="w-4 h-4" />
+                  <Check className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>

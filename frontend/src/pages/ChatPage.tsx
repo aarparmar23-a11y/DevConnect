@@ -527,10 +527,10 @@ export function ChatPage() {
                     setActiveMode('channel');
                     setActiveId(ch.id);
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-sm cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] text-[13px] cursor-pointer border-l-2 ${
                     selected
-                      ? 'bg-[var(--bg-active)] text-primary font-medium'
-                      : 'text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+                      ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                      : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                   }`}
                 >
                   <span className="flex items-center gap-1.5 truncate">
@@ -538,7 +538,7 @@ export function ChatPage() {
                     <span className="truncate">{ch.name}</span>
                   </span>
                   {ch.unread_count > 0 && !selected && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-[var(--accent)] text-white">
+                    <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-[2px] bg-[var(--accent)] text-[var(--accent-text)] tabular-nums">
                       {ch.unread_count}
                     </span>
                   )}
@@ -563,10 +563,10 @@ export function ChatPage() {
                       setActiveMode('dm');
                       setActiveId(dm.id);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-sm cursor-pointer ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] text-[13px] cursor-pointer border-l-2 ${
                       selected
-                        ? 'bg-[var(--bg-active)] text-primary font-medium'
-                        : 'text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+                        ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                        : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                     }`}
                   >
                     <span className="flex items-center gap-2 min-w-0">
@@ -579,7 +579,7 @@ export function ChatPage() {
                       <span className="truncate text-xs">{dm.other_user.full_name}</span>
                     </span>
                     {dm.unread_count > 0 && !selected && (
-                      <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white">
+                      <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold rounded-[2px] bg-[var(--accent)] text-[var(--accent-text)] tabular-nums">
                         {dm.unread_count}
                       </span>
                     )}
@@ -666,7 +666,7 @@ export function ChatPage() {
             return (
               <div
                 key={m.id}
-                className={`group relative flex items-start gap-3 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-surface)] transition-colors ${
+                className={`group relative flex items-start gap-3 px-2.5 py-2 rounded-[3px] hover:bg-[var(--bg-surface)] transition-colors ${
                   isSending ? 'opacity-70' : ''
                 }`}
               >
@@ -897,7 +897,7 @@ export function ChatPage() {
 
           <form
             onSubmit={handleSend}
-            className="flex items-center gap-2 p-2 rounded-xl surface-card"
+            className="flex items-center gap-2 p-1.5 rounded-[3px] surface-card"
           >
             <input
               ref={fileInputRef}

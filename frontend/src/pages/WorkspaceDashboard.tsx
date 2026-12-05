@@ -38,7 +38,7 @@ export function WorkspaceDashboard() {
   const [projName, setProjName] = useState('');
   const [projKey, setProjKey] = useState('');
   const [projDesc, setProjDesc] = useState('');
-  const [projColor, setProjColor] = useState('#6366f1');
+  const [projColor, setProjColor] = useState('#1a56a8');
   const [creatingProj, setCreatingProj] = useState(false);
 
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -133,88 +133,97 @@ export function WorkspaceDashboard() {
     activeWorkspace.current_user_role === 'owner' || activeWorkspace.current_user_role === 'admin';
 
   return (
-    <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-7">
+    <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-primary">
-              {activeWorkspace.name}
-            </h1>
-            <Badge tone="accent" className="capitalize">
+          <div className="flex items-center gap-2.5 mb-1">
+            <span className="kicker">Workspace</span>
+            <Badge tone="accent" className="uppercase">
               {activeWorkspace.current_user_role}
             </Badge>
           </div>
-          <p className="text-sm text-secondary mt-1">
+          <h1 className="text-xl font-semibold tracking-tight text-primary">
+            {activeWorkspace.name}
+          </h1>
+          <p className="text-xs text-secondary mt-0.5">
             {activeWorkspace.description || 'Engineering collaboration workspace'}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           {canAdmin && (
-            <Button variant="secondary" onClick={() => setInviteOpen(true)}>
-              <UserPlus className="w-4 h-4" />
+            <Button variant="secondary" size="sm" onClick={() => setInviteOpen(true)}>
+              <UserPlus className="w-3.5 h-3.5" />
               Invite Member
             </Button>
           )}
-          <Button onClick={() => setNewProjOpen(true)}>
-            <Plus className="w-4 h-4" />
+          <Button size="sm" onClick={() => setNewProjOpen(true)}>
+            <Plus className="w-3.5 h-3.5" />
             New Project
           </Button>
         </div>
       </div>
 
-      {/* Stats */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="surface-card rounded-xl p-4">
-          <div className="text-xs text-muted mb-1">Active Projects</div>
-          <div className="text-2xl font-bold text-primary">{projects.length}</div>
+      {/* Hairline Telemetry Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 border border-[var(--border-subtle)] bg-[var(--bg-surface)] rounded-[3px] divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)]">
+        <div className="px-4 py-3 flex items-baseline justify-between">
+          <span className="kicker">Active Projects</span>
+          <span className="text-xl font-mono font-semibold text-primary tabular-nums">
+            {String(projects.length).padStart(2, '0')}
+          </span>
         </div>
-        <div className="surface-card rounded-xl p-4">
-          <div className="text-xs text-muted mb-1">Workspace Members</div>
-          <div className="text-2xl font-bold text-primary">{members.length}</div>
+        <div className="px-4 py-3 flex items-baseline justify-between">
+          <span className="kicker">Members</span>
+          <span className="text-xl font-mono font-semibold text-primary tabular-nums">
+            {String(members.length).padStart(2, '0')}
+          </span>
         </div>
-        <div className="surface-card rounded-xl p-4">
-          <div className="text-xs text-muted mb-1">Online Right Now</div>
-          <div className="text-2xl font-bold text-emerald-400">{onlineUserIds.size}</div>
+        <div className="px-4 py-3 flex items-baseline justify-between">
+          <span className="kicker">Online Now</span>
+          <span className="text-xl font-mono font-semibold text-[var(--success)] tabular-nums">
+            {String(onlineUserIds.size).padStart(2, '0')}
+          </span>
         </div>
       </div>
 
       {/* Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Projects */}
-        <section className="lg:col-span-2 space-y-4">
+        <section className="lg:col-span-2 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-primary">Projects</h2>
-            <span className="text-xs text-muted">{projects.length} total</span>
+            <h2 className="kicker">Projects</h2>
+            <span className="text-[11px] font-mono text-muted tabular-nums">
+              {projects.length} total
+            </span>
           </div>
 
           {projects.length === 0 ? (
             <EmptyState
-              icon={<FolderKanban className="w-5 h-5" />}
+              icon={<FolderKanban className="w-4 h-4" />}
               title="No projects in this workspace"
               description="Projects group your channels, Kanban boards, shared files, and GitHub repositories."
               action={
-                <Button onClick={() => setNewProjOpen(true)}>
-                  <Plus className="w-4 h-4" /> Create First Project
+                <Button size="sm" onClick={() => setNewProjOpen(true)}>
+                  <Plus className="w-3.5 h-3.5" /> Create First Project
                 </Button>
               }
             />
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]">
               {projects.map((p) => (
                 <div
                   key={p.id}
-                  className="surface-card rounded-xl p-4 hover:border-[var(--border-strong)] transition-colors flex flex-col justify-between gap-4"
+                  className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col justify-between gap-4"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-2">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
                       <Link
                         to={`/app/projects/${p.id}`}
-                        className="flex items-center gap-2 font-semibold text-primary hover:text-[var(--accent)] truncate"
+                        className="flex items-center gap-2 font-semibold text-sm text-primary hover:text-[var(--accent)] truncate"
                       >
                         <span
-                          className="w-2.5 h-2.5 rounded-sm shrink-0"
+                          className="w-2 h-2 rounded-[1px] shrink-0"
                           style={{ backgroundColor: p.color }}
                         />
                         <span className="truncate">{p.name}</span>
@@ -226,26 +235,26 @@ export function WorkspaceDashboard() {
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-[var(--border-subtle)] text-xs text-muted">
+                  <div className="flex items-center justify-between pt-2.5 border-t border-[var(--border-subtle)] text-[11px] font-mono text-muted tabular-nums">
                     <div className="flex items-center gap-3">
                       <Link
                         to={`/app/projects/${p.id}/chat`}
                         className="inline-flex items-center gap-1 hover:text-primary"
                       >
-                        <Hash className="w-3.5 h-3.5" />
+                        <Hash className="w-3 h-3" />
                         {p.channel_count}
                       </Link>
                       <Link
                         to={`/app/projects/${p.id}/tasks`}
                         className="inline-flex items-center gap-1 hover:text-primary"
                       >
-                        <KanbanSquare className="w-3.5 h-3.5" />
-                        {p.task_count} tasks
+                        <KanbanSquare className="w-3 h-3" />
+                        {p.task_count}
                       </Link>
                     </div>
                     <Link
                       to={`/app/projects/${p.id}`}
-                      className="text-[var(--accent)] font-medium hover:underline"
+                      className="text-[var(--accent)] hover:underline"
                     >
                       Open →
                     </Link>
@@ -257,14 +266,14 @@ export function WorkspaceDashboard() {
         </section>
 
         {/* Right Panel: Members + Activity */}
-        <aside className="space-y-6">
-          <div className="surface-card rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-primary flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-secondary" />
+        <aside className="space-y-5">
+          <div className="surface-card rounded-[3px] p-4 space-y-3">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+              <h2 className="kicker flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5" />
                 Team ({members.length})
               </h2>
-              <Link to="/app/settings" className="text-xs text-[var(--accent)] hover:underline">
+              <Link to="/app/settings" className="text-[11px] font-mono text-[var(--accent)] hover:underline">
                 Manage
               </Link>
             </div>
@@ -282,32 +291,32 @@ export function WorkspaceDashboard() {
                       <div className="text-xs font-medium text-primary truncate">
                         {m.user.full_name}
                       </div>
-                      <div className="text-[11px] text-muted truncate">
+                      <div className="text-[10px] font-mono text-muted truncate">
                         {m.user.role_title || `@${m.user.username}`}
                       </div>
                     </div>
                   </div>
-                  <Badge className="capitalize">{m.role}</Badge>
+                  <Badge className="uppercase">{m.role}</Badge>
                 </div>
               ))}
             </div>
           </div>
 
-          <div className="surface-card rounded-xl p-4 space-y-3">
-            <h2 className="text-sm font-semibold text-primary flex items-center gap-1.5">
-              <Activity className="w-4 h-4 text-secondary" />
-              Recent Activity
+          <div className="surface-card rounded-[3px] p-4 space-y-3">
+            <h2 className="kicker flex items-center gap-1.5 border-b border-[var(--border-subtle)] pb-2.5">
+              <Activity className="w-3.5 h-3.5" />
+              Activity Log
             </h2>
             {actLoading ? (
               <SkeletonList rows={3} />
             ) : activity.length === 0 ? (
               <p className="text-xs text-muted">No workspace activity yet.</p>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {activity.slice(0, 8).map((a) => (
-                  <div key={a.id} className="text-xs border-l-2 border-[var(--border-strong)] pl-2.5">
+                  <div key={a.id} className="text-xs border-l border-[var(--border-strong)] pl-2.5">
                     <p className="text-primary leading-snug">{a.summary}</p>
-                    <span className="text-[11px] text-muted">
+                    <span className="text-[10px] font-mono text-muted tabular-nums">
                       {new Date(a.created_at).toLocaleString()}
                     </span>
                   </div>

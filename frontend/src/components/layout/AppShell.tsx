@@ -16,7 +16,6 @@ import {
   Settings,
   Sun,
   Terminal,
-  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -52,12 +51,10 @@ export function AppShell() {
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
 
-  // Create workspace form
   const [wsName, setWsName] = useState('');
   const [wsDesc, setWsDesc] = useState('');
   const [wsCreating, setWsCreating] = useState(false);
 
-  // Create project form
   const [projName, setProjName] = useState('');
   const [projKey, setProjKey] = useState('');
   const [projDesc, setProjDesc] = useState('');
@@ -78,7 +75,6 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Detect active project from URL
   const projectMatch = location.pathname.match(/\/app\/projects\/([^/]+)/);
   const activeProjectId = projectMatch ? projectMatch[1] : null;
   const activeProject = projects.find((p) => p.id === activeProjectId) || null;
@@ -137,46 +133,41 @@ export function AppShell() {
   };
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-    `flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
+    `flex items-center gap-2.5 px-2.5 py-1.5 rounded-[3px] text-[13px] transition-colors border-l-2 ${
       isActive
-        ? 'bg-[var(--bg-active)] text-primary font-medium'
-        : 'text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+        ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+        : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
     }`;
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none">
       {/* Workspace Switcher */}
-      <div className="p-3 border-b border-[var(--border-subtle)] relative">
+      <div className="px-3 py-2.5 border-b border-[var(--border-subtle)] relative">
         <button
           type="button"
           onClick={() => setWsDropdownOpen((v) => !v)}
           aria-expanded={wsDropdownOpen}
-          className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-[3px] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-white text-xs font-bold shrink-0"
-              style={{ backgroundColor: activeWorkspace?.icon_color || '#6366f1' }}
-            >
+            <div className="w-6 h-6 rounded-[2px] bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center text-[11px] font-mono font-semibold shrink-0">
               {(activeWorkspace?.name || 'D')[0].toUpperCase()}
             </div>
             <div className="text-left min-w-0">
-              <div className="text-sm font-semibold text-primary truncate">
+              <div className="text-[13px] font-semibold text-primary truncate leading-tight">
                 {activeWorkspace?.name || 'Select Workspace'}
               </div>
-              <div className="text-[11px] text-muted truncate capitalize">
-                {activeWorkspace?.current_user_role || 'member'} · {activeWorkspace?.member_count || 0} members
+              <div className="text-[10px] font-mono text-muted truncate uppercase tracking-wider">
+                {activeWorkspace?.current_user_role || 'member'} · {activeWorkspace?.member_count || 0} mbr
               </div>
             </div>
           </div>
-          <ChevronDown className="w-4 h-4 text-muted shrink-0" />
+          <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" />
         </button>
 
         {wsDropdownOpen && (
-          <div className="absolute left-3 right-3 top-16 z-40 rounded-xl surface-elevated shadow-2xl p-1.5 space-y-1">
-            <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
-              Workspaces
-            </div>
+          <div className="absolute left-3 right-3 top-14 z-40 rounded-[4px] surface-elevated border-[var(--border-strong)] p-1.5 space-y-0.5">
+            <div className="px-2 py-1 kicker">Workspaces</div>
             {workspaces.map((ws) => (
               <button
                 key={ws.id}
@@ -186,15 +177,16 @@ export function AppShell() {
                   setWsDropdownOpen(false);
                   navigate('/app');
                 }}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm text-left cursor-pointer ${
+                className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[2px] text-xs text-left cursor-pointer ${
                   ws.id === activeWorkspace?.id
-                    ? 'bg-[var(--accent-soft)] text-primary font-medium'
+                    ? 'bg-[var(--bg-active)] text-primary font-medium'
                     : 'hover:bg-[var(--bg-hover)] text-secondary'
                 }`}
               >
                 <span
-                  className="w-2.5 h-2.5 rounded-full shrink-0"
-                  style={{ backgroundColor: ws.icon_color }}
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    ws.id === activeWorkspace?.id ? 'bg-[var(--accent)]' : 'bg-[var(--text-muted)]'
+                  }`}
                 />
                 <span className="truncate flex-1">{ws.name}</span>
               </button>
@@ -206,7 +198,7 @@ export function AppShell() {
                   setWsDropdownOpen(false);
                   setNewWsOpen(true);
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[2px] text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Create workspace
@@ -217,18 +209,18 @@ export function AppShell() {
       </div>
 
       {/* Primary Nav */}
-      <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto p-3 space-y-5 scroll-region">
-        <div className="space-y-1">
+      <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto p-2.5 space-y-5 scroll-region">
+        <div className="space-y-0.5">
           <NavLink to="/app" end className={navLinkClass}>
-            <LayoutDashboard className="w-4 h-4 shrink-0" />
+            <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
             <span>Overview</span>
           </NavLink>
           <NavLink to="/app/notifications" className={navLinkClass}>
-            <Bell className="w-4 h-4 shrink-0" />
+            <Bell className="w-3.5 h-3.5 shrink-0" />
             <span>Notifications</span>
           </NavLink>
           <NavLink to="/app/settings" className={navLinkClass}>
-            <Settings className="w-4 h-4 shrink-0" />
+            <Settings className="w-3.5 h-3.5 shrink-0" />
             <span>Settings & Team</span>
           </NavLink>
         </div>
@@ -236,19 +228,17 @@ export function AppShell() {
         {/* Projects List */}
         <div>
           <div className="flex items-center justify-between px-2 mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-              Projects
-            </span>
+            <span className="kicker">Projects</span>
             <button
               type="button"
               onClick={() => setNewProjOpen(true)}
               aria-label="Create project"
-              className="p-1 rounded hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
+              className="p-1 rounded-[2px] hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             {projects.length === 0 && (
               <p className="px-2.5 py-2 text-xs text-muted">No projects yet</p>
             )}
@@ -258,14 +248,14 @@ export function AppShell() {
                 <div key={p.id} className="space-y-0.5">
                   <Link
                     to={`/app/projects/${p.id}`}
-                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
+                    className={`flex items-center gap-2 px-2.5 py-1.5 rounded-[3px] text-[13px] transition-colors border-l-2 ${
                       isCurrent
-                        ? 'bg-[var(--bg-active)] text-primary font-medium'
-                        : 'text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+                        ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                        : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                     }`}
                   >
                     <span
-                      className="w-2 h-2 rounded-sm shrink-0"
+                      className="w-1.5 h-1.5 rounded-[1px] shrink-0"
                       style={{ backgroundColor: p.color }}
                     />
                     <span className="truncate flex-1">{p.name}</span>
@@ -273,7 +263,7 @@ export function AppShell() {
                   </Link>
 
                   {isCurrent && (
-                    <div className="pl-5 pr-1 py-0.5 space-y-0.5 border-l border-[var(--border-subtle)] ml-3.5">
+                    <div className="pl-3 pr-1 py-0.5 space-y-0.5 border-l border-[var(--border-subtle)] ml-3">
                       <NavLink to={`/app/projects/${p.id}`} end className={navLinkClass}>
                         <Terminal className="w-3.5 h-3.5 shrink-0" />
                         <span>Summary</span>
@@ -303,13 +293,13 @@ export function AppShell() {
         </div>
 
         {pendingInvites.length > 0 && (
-          <div className="p-2.5 rounded-xl bg-[var(--accent-soft)] border border-indigo-500/25">
+          <div className="p-2.5 rounded-[3px] bg-[var(--accent-soft)] border border-[var(--accent-border)]">
             <div className="text-xs font-semibold text-primary mb-1">
               {pendingInvites.length} Pending Invite{pendingInvites.length > 1 ? 's' : ''}
             </div>
             <Link
               to={`/invite/${pendingInvites[0].token}`}
-              className="text-xs text-[var(--accent)] hover:underline font-medium"
+              className="text-xs text-[var(--accent)] hover:underline font-medium font-mono"
             >
               Review invitation →
             </Link>
@@ -318,16 +308,17 @@ export function AppShell() {
       </nav>
 
       {/* Current User Footer */}
-      <div className="p-3 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
-        <Link to="/app/settings" className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-90">
+      <div className="p-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <Link to="/app/settings" className="flex items-center gap-2.5 min-w-0 flex-1 hover:opacity-85">
           <Avatar
             name={user?.full_name || 'User'}
             avatarUrl={user?.avatar_url}
+            size="sm"
             presence={wsConnected ? (user?.presence_status || 'online') : 'offline'}
           />
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-primary truncate">{user?.full_name}</div>
-            <div className="text-[11px] text-muted truncate">@{user?.username}</div>
+            <div className="text-xs font-medium text-primary truncate">{user?.full_name}</div>
+            <div className="text-[10px] font-mono text-muted truncate">@{user?.username}</div>
           </div>
         </Link>
         <button
@@ -335,9 +326,9 @@ export function AppShell() {
           onClick={logout}
           aria-label="Sign out"
           title="Sign out"
-          className="p-2 rounded-lg text-muted hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
+          className="p-1.5 rounded-[3px] text-muted hover:text-[var(--danger)] hover:bg-[var(--bg-hover)] cursor-pointer"
         >
-          <LogOut className="w-4 h-4" />
+          <LogOut className="w-3.5 h-3.5" />
         </button>
       </div>
     </div>
@@ -346,14 +337,14 @@ export function AppShell() {
   return (
     <div className="h-[100dvh] flex overflow-hidden surface-canvas">
       {/* Desktop Sidebar */}
-      <aside className="hidden md:block w-64 shrink-0 h-full">{sidebarContent}</aside>
+      <aside className="hidden md:block w-60 shrink-0 h-full">{sidebarContent}</aside>
 
       {/* Mobile Drawer */}
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 md:hidden flex">
-          <div className="w-72 max-w-[85vw] h-full shadow-2xl">{sidebarContent}</div>
+          <div className="w-72 max-w-[85vw] h-full">{sidebarContent}</div>
           <div
-            className="flex-1 bg-black/60"
+            className="flex-1 bg-black/55"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
@@ -363,24 +354,27 @@ export function AppShell() {
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 h-full">
         {/* Top Bar */}
-        <header className="h-13 shrink-0 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
+        <header className="h-12 shrink-0 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
               aria-label="Toggle navigation menu"
-              className="md:hidden p-2 rounded-lg hover:bg-[var(--bg-hover)] text-secondary cursor-pointer"
+              className="md:hidden p-1.5 rounded-[3px] hover:bg-[var(--bg-hover)] text-secondary cursor-pointer"
             >
               {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
-            <div className="flex items-center gap-2 text-xs text-secondary truncate">
+            <div className="flex items-center gap-2 text-xs text-secondary truncate font-mono">
               <span className="font-semibold text-primary truncate">
                 {activeWorkspace?.name || 'DevSpace'}
               </span>
               {activeProject && (
                 <>
                   <span className="text-muted">/</span>
-                  <span className="font-medium text-primary truncate">{activeProject.name}</span>
+                  <span className="text-primary truncate">{activeProject.name}</span>
+                  <span className="hidden sm:inline text-[10px] text-muted">
+                    [{activeProject.key}]
+                  </span>
                 </>
               )}
             </div>
@@ -390,36 +384,36 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-secondary cursor-pointer"
+              className="flex items-center gap-2 px-2.5 py-1 rounded-[3px] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-secondary cursor-pointer"
             >
               <Search className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Search</span>
-              <kbd className="hidden lg:inline text-[10px] px-1 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
+              <kbd className="hidden lg:inline text-[10px] px-1 py-0.2 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted">
                 ⌘K
               </kbd>
             </button>
 
             <span
               title={wsConnected ? 'Real-time WebSocket connected' : 'Reconnecting WebSocket...'}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] border border-[var(--border-subtle)] ${
-                wsConnected ? 'text-emerald-400' : 'text-amber-400'
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-[3px] text-[10px] font-mono uppercase tracking-wider border border-[var(--border-subtle)] ${
+                wsConnected ? 'text-[var(--success)]' : 'text-[var(--warning)]'
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${
-                  wsConnected ? 'bg-emerald-400' : 'bg-amber-400 animate-pulse'
+                  wsConnected ? 'bg-[var(--success)]' : 'bg-[var(--warning)] animate-pulse'
                 }`}
               />
-              {wsConnected ? 'Live' : 'Syncing'}
+              {wsConnected ? 'Live' : 'Sync'}
             </span>
 
             <button
               type="button"
               onClick={toggleQuick}
               aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`}
-              className="inline-flex items-center justify-center w-9 h-9 rounded-lg hover:bg-[var(--bg-hover)] text-secondary hover:text-primary cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-[3px] hover:bg-[var(--bg-hover)] text-secondary hover:text-primary cursor-pointer"
             >
-              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              {resolvedTheme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
 
             <NotificationBell />

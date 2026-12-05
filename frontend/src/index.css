@@ -2,38 +2,41 @@
 
 @layer base {
   :root {
-    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+    --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    /* Surface tokens (light / dark) */
-    --bg-canvas: light-dark(#f8fafc, #0d0f12);
-    --bg-surface: light-dark(#ffffff, #13161b);
-    --bg-elevated: light-dark(#f1f5f9, #191d24);
-    --bg-hover: light-dark(#e2e8f0, #20252e);
-    --bg-active: light-dark(#e0e7ff, #252b38);
+    /* Warm archival paper (light) & anodized obsidian chassis (dark) */
+    --bg-canvas: light-dark(#f6f5f1, #111110);
+    --bg-surface: light-dark(#fcfbf8, #171716);
+    --bg-elevated: light-dark(#eeede8, #1f1f1d);
+    --bg-hover: light-dark(#e6e4dd, #262624);
+    --bg-active: light-dark(#e2e0d8, #2b2b28);
 
-    /* Borders */
-    --border-subtle: light-dark(#e2e8f0, #232832);
-    --border-strong: light-dark(#cbd5e1, #323947);
+    /* Structural 1px hairlines */
+    --border-subtle: light-dark(#dfddd5, #272724);
+    --border-strong: light-dark(#c5c2b8, #3a3a35);
 
-    /* Text */
-    --text-primary: light-dark(#0f172a, #f1f5f9);
-    --text-secondary: light-dark(#475569, #94a3b8);
-    --text-muted: light-dark(#64748b, #6b7280);
+    /* Carbon ink & warm alabaster */
+    --text-primary: light-dark(#141413, #f2f0ea);
+    --text-secondary: light-dark(#52514d, #a3a19a);
+    --text-muted: light-dark(#7a7872, #73716b);
 
-    /* Brand & restrained accents */
-    --accent: light-dark(#4f46e5, #6366f1);
-    --accent-hover: light-dark(#4338ca, #818cf8);
-    --accent-soft: light-dark(rgba(79, 70, 229, 0.1), rgba(99, 102, 241, 0.14));
-    --accent-text: #ffffff;
+    /* Single signal accent: Swiss / iA Writer Editorial Blue */
+    --accent: light-dark(#1a56a8, #5c9ce6);
+    --accent-hover: light-dark(#14458a, #79b0ee);
+    --accent-soft: light-dark(rgba(26, 86, 168, 0.08), rgba(92, 156, 230, 0.14));
+    --accent-border: light-dark(rgba(26, 86, 168, 0.28), rgba(92, 156, 230, 0.34));
+    --accent-text: light-dark(#fcfbf8, #111110);
 
-    --success: light-dark(#059669, #10b981);
-    --warning: light-dark(#d97706, #f59e0b);
-    --danger: light-dark(#dc2626, #ef4444);
+    /* Muted print-grade semantic tones */
+    --success: light-dark(#1f6e4a, #4ba87a);
+    --warning: light-dark(#a66315, #d9963a);
+    --danger: light-dark(#b82e2e, #de5b5b);
 
     /* Scrollbar */
-    --color-scrollbar-track: light-dark(#f1f5f9, #13161b);
-    --color-scrollbar-thumb: light-dark(#94a3b8, #3a4252);
+    --color-scrollbar-track: light-dark(#eeede8, #171716);
+    --color-scrollbar-thumb: light-dark(#c5c2b8, #3a3a35);
 
     color-scheme: light dark;
     accent-color: var(--accent);
@@ -48,22 +51,23 @@
     color-scheme: light;
   }
 
-  /* Fallback for browsers without light-dark() */
   @supports not (color: light-dark(white, black)) {
     :root {
-      --bg-canvas: #0d0f12;
-      --bg-surface: #13161b;
-      --bg-elevated: #191d24;
-      --bg-hover: #20252e;
-      --bg-active: #252b38;
-      --border-subtle: #232832;
-      --border-strong: #323947;
-      --text-primary: #f1f5f9;
-      --text-secondary: #94a3b8;
-      --text-muted: #6b7280;
-      --accent: #6366f1;
-      --accent-hover: #818cf8;
-      --accent-soft: rgba(99, 102, 241, 0.14);
+      --bg-canvas: #111110;
+      --bg-surface: #171716;
+      --bg-elevated: #1f1f1d;
+      --bg-hover: #262624;
+      --bg-active: #2b2b28;
+      --border-subtle: #272724;
+      --border-strong: #3a3a35;
+      --text-primary: #f2f0ea;
+      --text-secondary: #a3a19a;
+      --text-muted: #73716b;
+      --accent: #5c9ce6;
+      --accent-hover: #79b0ee;
+      --accent-soft: rgba(92, 156, 230, 0.14);
+      --accent-border: rgba(92, 156, 230, 0.34);
+      --accent-text: #111110;
     }
   }
 
@@ -75,14 +79,23 @@
     -moz-osx-font-smoothing: grayscale;
     margin: 0;
     padding: 0;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
-  code, pre, kbd {
+  code, pre, kbd, .font-mono {
     font-family: var(--font-mono);
   }
 
+  .font-display {
+    font-family: var(--font-serif);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
   :where(a:any-link, button, input, select, textarea):focus-visible {
-    outline: 2px solid var(--accent);
+    outline: 1.5px solid var(--accent);
     outline-offset: 2px;
   }
 }
@@ -102,6 +115,16 @@
 .text-secondary { color: var(--text-secondary); }
 .text-muted { color: var(--text-muted); }
 
+/* Swiss micro-label helper */
+.kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
 .scroll-region {
   overflow-y: auto;
   scrollbar-gutter: stable;
@@ -120,22 +143,22 @@
   white-space: nowrap !important;
 }
 
-/* Native dialog styling */
+/* Sharp architectural dialog */
 dialog.devspace-dialog {
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-strong);
-  border-radius: 14px;
+  border-radius: 4px;
   padding: 0;
   max-width: min(92vw, 560px);
   width: 100%;
   margin: auto;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
 }
 dialog.devspace-dialog.wide {
   max-width: min(94vw, 820px);
 }
 dialog.devspace-dialog::backdrop {
-  background: rgba(5, 7, 10, 0.68);
-  backdrop-filter: blur(4px);
+  background: rgba(12, 12, 11, 0.62);
+  backdrop-filter: blur(2px);
 }

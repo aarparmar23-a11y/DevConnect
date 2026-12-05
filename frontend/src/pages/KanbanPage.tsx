@@ -23,11 +23,11 @@ import {
 } from '../components/ui/Primitives';
 
 const COLUMNS: { id: TaskStatus; label: string; dot: string }[] = [
-  { id: 'backlog', label: 'Backlog', dot: 'bg-slate-400' },
-  { id: 'todo', label: 'To Do', dot: 'bg-sky-400' },
-  { id: 'in_progress', label: 'In Progress', dot: 'bg-amber-400' },
-  { id: 'review', label: 'Review', dot: 'bg-purple-400' },
-  { id: 'done', label: 'Done', dot: 'bg-emerald-400' },
+  { id: 'backlog', label: 'Backlog', dot: 'bg-[var(--text-muted)]' },
+  { id: 'todo', label: 'To Do', dot: 'bg-[var(--text-secondary)]' },
+  { id: 'in_progress', label: 'In Progress', dot: 'bg-[var(--warning)]' },
+  { id: 'review', label: 'Review', dot: 'bg-[var(--accent)]' },
+  { id: 'done', label: 'Done', dot: 'bg-[var(--success)]' },
 ];
 
 const PRIORITY_TONE: Record<TaskPriority, 'neutral' | 'accent' | 'warning' | 'danger'> = {
@@ -234,11 +234,12 @@ export function KanbanPage() {
   return (
     <div className="h-full flex flex-col p-5 md:p-6 gap-4 overflow-hidden">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 shrink-0 pb-3 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">Kanban Board</h1>
+          <div className="kicker mb-1">Execution</div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">Kanban Board</h1>
           <p className="text-xs text-secondary mt-0.5">
-            Drag cards across columns or open any task to reassign, label, and comment.
+            Drag tasks across stages or open any item to reassign, label, and comment.
           </p>
         </div>
 
@@ -251,14 +252,14 @@ export function KanbanPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter tasks..."
               aria-label="Filter tasks"
-              className="pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
+              className="pl-8 pr-3 py-1.5 text-xs rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-primary"
             />
           </div>
           <select
             aria-label="Filter by priority"
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
+            className="px-2.5 py-1.5 text-xs rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
           >
             <option value="">All priorities</option>
             <option value="urgent">Urgent</option>
@@ -267,12 +268,13 @@ export function KanbanPage() {
             <option value="low">Low</option>
           </select>
           <Button
+            size="sm"
             onClick={() => {
               setNewStatus('todo');
               setCreateOpen(true);
             }}
           >
-            <Plus className="w-4 h-4" />
+            <Plus className="w-3.5 h-3.5" />
             New Task
           </Button>
         </div>
@@ -282,7 +284,7 @@ export function KanbanPage() {
         <SkeletonList rows={5} />
       ) : (
         <div className="flex-1 min-h-0 overflow-x-auto pb-2">
-          <div className="grid grid-cols-5 gap-3.5 min-w-[1040px] h-full">
+          <div className="grid grid-cols-5 min-w-[1040px] h-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] divide-x divide-[var(--border-subtle)] rounded-[3px]">
             {COLUMNS.map((col) => {
               const colTasks = filteredTasks.filter((t) => t.status === col.id);
               return (
@@ -295,13 +297,15 @@ export function KanbanPage() {
                       setDragTaskId(null);
                     }
                   }}
-                  className="flex flex-col rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] min-h-[380px] max-h-full"
+                  className="flex flex-col min-h-[380px] max-h-full"
                 >
-                  <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between shrink-0">
+                  <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full ${col.dot}`} />
-                      <h2 className="text-xs font-semibold text-primary">{col.label}</h2>
-                      <span className="text-[11px] text-muted">{colTasks.length}</span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${col.dot}`} />
+                      <h2 className="kicker text-primary">{col.label}</h2>
+                      <span className="text-[10px] font-mono text-muted tabular-nums">
+                        {String(colTasks.length).padStart(2, '0')}
+                      </span>
                     </div>
                     <button
                       type="button"
@@ -310,20 +314,20 @@ export function KanbanPage() {
                         setCreateOpen(true);
                       }}
                       aria-label={`Add task to ${col.label}`}
-                      className="p-1 rounded hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
+                      className="p-1 rounded-[2px] hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto p-2.5 space-y-2.5 scroll-region">
+                  <div className="flex-1 overflow-y-auto p-2.5 space-y-2 scroll-region bg-[var(--bg-canvas)]">
                     {colTasks.map((t) => (
                       <div
                         key={t.id}
                         draggable
                         onDragStart={() => setDragTaskId(t.id)}
                         onDragEnd={() => setDragTaskId(null)}
-                        className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors space-y-2.5 cursor-grab active:cursor-grabbing"
+                        className="p-3 rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] transition-colors space-y-2 cursor-grab active:cursor-grabbing"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <button
@@ -333,7 +337,7 @@ export function KanbanPage() {
                           >
                             {t.title}
                           </button>
-                          <Badge tone={PRIORITY_TONE[t.priority]} className="capitalize shrink-0">
+                          <Badge tone={PRIORITY_TONE[t.priority]} className="uppercase shrink-0">
                             {t.priority}
                           </Badge>
                         </div>
@@ -343,7 +347,7 @@ export function KanbanPage() {
                             {t.labels.map((lb) => (
                               <span
                                 key={lb}
-                                className="px-1.5 py-0.5 text-[10px] rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-secondary"
+                                className="px-1.5 py-0.5 text-[10px] font-mono rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-secondary"
                               >
                                 {lb}
                               </span>
@@ -351,7 +355,7 @@ export function KanbanPage() {
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between pt-1 text-[11px] text-muted">
+                        <div className="flex items-center justify-between pt-1 text-[10px] font-mono text-muted tabular-nums">
                           <div className="flex items-center gap-2">
                             {t.due_date && (
                               <span className="inline-flex items-center gap-1">
@@ -373,7 +377,7 @@ export function KanbanPage() {
                               size="xs"
                             />
                           ) : (
-                            <span className="text-[10px]">Unassigned</span>
+                            <span className="text-[10px]">—</span>
                           )}
                         </div>
                       </div>

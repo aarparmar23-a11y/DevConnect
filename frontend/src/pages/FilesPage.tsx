@@ -248,49 +248,50 @@ export function FilesPage() {
   };
 
   const getFileIcon = (f: FileItem) => {
-    if (f.mime_type.startsWith('image/')) return <ImageIcon className="w-4 h-4 text-emerald-400" />;
+    if (f.mime_type.startsWith('image/')) return <ImageIcon className="w-4 h-4 text-[var(--success)]" />;
     if (/\.(ts|tsx|js|py|json|yaml|yml|sql|html|css)$/i.test(f.name))
-      return <FileCode className="w-4 h-4 text-indigo-400" />;
-    return <FileText className="w-4 h-4 text-amber-400" />;
+      return <FileCode className="w-4 h-4 text-[var(--accent)]" />;
+    return <FileText className="w-4 h-4 text-[var(--warning)]" />;
   };
 
   return (
     <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-5">
       {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">Shared Project Drive</h1>
+          <div className="kicker mb-1">Storage</div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">Shared Drive</h1>
           <p className="text-xs text-secondary mt-0.5">
-            Upload specs, configs, and media (max 25 MB). Supports local & MinIO object storage.
+            Specs, configs, and media (max 25 MB). Local & MinIO object storage.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <input ref={uploadRef} type="file" multiple className="hidden" onChange={handleUpload} />
-          <Button variant="secondary" onClick={() => setShowActivity((v) => !v)}>
-            <History className="w-4 h-4" />
+          <Button variant="secondary" size="sm" onClick={() => setShowActivity((v) => !v)}>
+            <History className="w-3.5 h-3.5" />
             Activity
           </Button>
-          <Button variant="secondary" onClick={() => setNewFolderOpen(true)}>
-            <FolderPlus className="w-4 h-4" />
+          <Button variant="secondary" size="sm" onClick={() => setNewFolderOpen(true)}>
+            <FolderPlus className="w-3.5 h-3.5" />
             New Folder
           </Button>
-          <Button onClick={() => uploadRef.current?.click()} loading={uploading}>
-            <Upload className="w-4 h-4" />
+          <Button size="sm" onClick={() => uploadRef.current?.click()} loading={uploading}>
+            <Upload className="w-3.5 h-3.5" />
             Upload Files
           </Button>
         </div>
       </div>
 
       {/* Breadcrumbs + Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 surface-card rounded-xl px-4 py-2.5">
-        <nav aria-label="Folder breadcrumbs" className="flex items-center gap-1 text-xs flex-wrap">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 surface-card rounded-[3px] px-4 py-2">
+        <nav aria-label="Folder breadcrumbs" className="flex items-center gap-1 text-xs font-mono flex-wrap">
           {breadcrumbs.map((b, idx) => (
             <React.Fragment key={b.id ?? 'root'}>
               {idx > 0 && <ChevronRight className="w-3.5 h-3.5 text-muted" />}
               <button
                 type="button"
                 onClick={() => navigateBreadcrumb(idx)}
-                className={`px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${
+                className={`px-1.5 py-0.5 rounded-[2px] hover:bg-[var(--bg-hover)] cursor-pointer ${
                   idx === breadcrumbs.length - 1 ? 'font-semibold text-primary' : 'text-secondary'
                 }`}
               >
@@ -308,7 +309,7 @@ export function FilesPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter files by name..."
             aria-label="Search project files"
-            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+            className="w-full pl-8 pr-3 py-1.5 text-xs rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] focus:outline-none text-primary"
           />
         </div>
       </div>
@@ -319,17 +320,17 @@ export function FilesPage() {
             <SkeletonList rows={4} />
           ) : folders.length === 0 && files.length === 0 ? (
             <EmptyState
-              icon={<Folder className="w-5 h-5" />}
+              icon={<Folder className="w-4 h-4" />}
               title="This folder is empty"
               description="Upload code snippets, architecture docs, or images, or organize work with folders."
               action={
-                <Button onClick={() => uploadRef.current?.click()}>
-                  <Upload className="w-4 h-4" /> Upload File
+                <Button size="sm" onClick={() => uploadRef.current?.click()}>
+                  <Upload className="w-3.5 h-3.5" /> Upload File
                 </Button>
               }
             />
           ) : (
-            <div className="surface-card rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
+            <div className="surface-card rounded-[3px] overflow-hidden divide-y divide-[var(--border-subtle)]">
               {/* Folders */}
               {folders.map((fd) => (
                 <div

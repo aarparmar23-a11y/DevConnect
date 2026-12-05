@@ -34,11 +34,11 @@ export function NotificationBell() {
     <Link
       to="/app/notifications"
       aria-label={`Notifications (${unread} unread)`}
-      className="relative inline-flex items-center justify-center w-9 h-9 rounded-lg hover:bg-[var(--bg-hover)] text-secondary hover:text-primary transition-colors"
+      className="relative inline-flex items-center justify-center w-8 h-8 rounded-[3px] hover:bg-[var(--bg-hover)] text-secondary hover:text-primary transition-colors"
     >
-      <Bell className="w-4 h-4" />
+      <Bell className="w-3.5 h-3.5" />
       {unread > 0 && (
-        <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">
+        <span className="absolute top-1 right-1 min-w-[14px] h-3.5 px-1 rounded-[2px] bg-[var(--accent)] text-[var(--accent-text)] font-mono text-[9px] font-semibold flex items-center justify-center tabular-nums">
           {unread > 9 ? '9+' : unread}
         </span>
       )}

@@ -158,9 +158,10 @@ export function GitHubPage() {
 
   return (
     <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div>
-          <h1 className="text-2xl font-bold text-primary">GitHub Integration</h1>
+          <div className="kicker mb-1">Version Control</div>
+          <h1 className="text-xl font-semibold tracking-tight text-primary">GitHub Integration</h1>
           <p className="text-xs text-secondary mt-0.5">
             OAuth tokens are encrypted server-side and never exposed to browser storage.
           </p>
@@ -174,8 +175,8 @@ export function GitHubPage() {
             </Button>
           </div>
         ) : (
-          <Button onClick={handleConnectOAuth} disabled={!status?.oauth_configured}>
-            <GitBranch className="w-4 h-4" />
+          <Button size="sm" onClick={handleConnectOAuth} disabled={!status?.oauth_configured}>
+            <GitBranch className="w-3.5 h-3.5" />
             Connect GitHub Account
           </Button>
         )}
@@ -183,15 +184,15 @@ export function GitHubPage() {
 
       {/* Setup Banner when OAuth env vars are missing */}
       {!status?.oauth_configured && !status?.connected && (
-        <div className="surface-card rounded-xl p-4 border-l-4 border-l-amber-400 space-y-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-primary">
-            <AlertCircle className="w-4 h-4 text-amber-400" />
+        <div className="surface-card rounded-[3px] p-4 border-l-2 border-l-[var(--warning)] space-y-2">
+          <div className="flex items-center gap-2 text-xs font-semibold text-primary">
+            <AlertCircle className="w-3.5 h-3.5 text-[var(--warning)]" />
             GitHub OAuth Setup Required for Private Repositories
           </div>
           <p className="text-xs text-secondary leading-relaxed">
             {status?.setup_instructions} Required environment variables in <code>.env</code>:
           </p>
-          <pre className="p-2.5 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono text-secondary overflow-x-auto">
+          <pre className="p-2.5 rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-[11px] font-mono text-secondary overflow-x-auto">
             GITHUB_CLIENT_ID=your_oauth_app_client_id{'\n'}
             GITHUB_CLIENT_SECRET=your_oauth_app_client_secret{'\n'}
             GITHUB_REDIRECT_URI={window.location.origin}/github/callback
@@ -201,8 +202,8 @@ export function GitHubPage() {
 
       {/* Link Repository Form */}
       {projectId && (
-        <div className="surface-card rounded-xl p-4 space-y-3">
-          <h2 className="text-sm font-semibold text-primary">Link a Repository to Project</h2>
+        <div className="surface-card rounded-[3px] p-4 space-y-3">
+          <h2 className="kicker">Link Repository</h2>
           <div className="flex flex-col sm:flex-row gap-2.5">
             {myRepos.length > 0 && (
               <select
@@ -263,7 +264,7 @@ export function GitHubPage() {
             {linkedRepos.map((r) => (
               <div
                 key={r.id}
-                className={`p-3 rounded-xl border transition-colors ${
+                className={`p-3 rounded-[3px] border transition-colors ${
                   selectedRepoId === r.id
                     ? 'bg-[var(--bg-active)] border-[var(--accent)]'
                     : 'surface-card hover:border-[var(--border-strong)]'
@@ -303,7 +304,7 @@ export function GitHubPage() {
             )}
 
             {details && !detailsLoading && (
-              <div className="surface-card rounded-xl overflow-hidden">
+              <div className="surface-card rounded-[3px] overflow-hidden">
                 <div className="p-4 border-b border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
