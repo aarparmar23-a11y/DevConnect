@@ -176,6 +176,20 @@ def upgrade() -> None:
             'fk_project_members_role_id', 'project_roles', ['role_id'], ['id'], ondelete='SET NULL'
         )
 
+    conn = op.get_bind()
+
+    # Deduplicate any pre-existing task_labels with identical (project_id, name) before unique constraint
+    existing_labels = conn.execute(
+        sa.text("SELECT id, project_id, name FROM task_labels ORDER BY project_id, name, id")
+    ).fetchall()
+    seen_labels: set[tuple[str, str]] = set()
+    for lb_id, pid, lb_name in existing_labels:
+        key = (pid, lb_name)
+        if key in seen_labels:
+            conn.execute(sa.text("DELETE FROM task_labels WHERE id = :id"), {"id": lb_id})
+        else:
+            seen_labels.add(key)
+
     with op.batch_alter_table('task_labels', schema=None) as batch_op:
         batch_op.add_column(
             sa.Column(
@@ -188,7 +202,6 @@ def upgrade() -> None:
         batch_op.create_unique_constraint('uq_project_label_name', ['project_id', 'name'])
 
     # --- Data Backfill for existing records ---
-    conn = op.get_bind()
     now = datetime.now(timezone.utc)
 
     # 1. Backfill user_presence
@@ -278,11 +291,12 @@ def upgrade() -> None:
         ]
         for tbl in rls_tables:
             op.execute(sa.text(f"ALTER TABLE {tbl} ENABLE ROW LEVEL SECURITY"))
-            # Deny unauthenticated anon/authenticated PostgREST access while allowing backend service role
+            # Deny unauthenticated anon/authenticated PostgREST access when Supabase roles exist
             op.execute(
                 sa.text(
                     f"DO $$ BEGIN "
-                    f"IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = '{tbl}' AND policyname = 'deny_public_postgrest_{tbl}') THEN "
+                    f"IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('anon', 'authenticated')) "
+                    f"AND NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename = '{tbl}' AND policyname = 'deny_public_postgrest_{tbl}') THEN "
                     f"CREATE POLICY deny_public_postgrest_{tbl} ON {tbl} FOR ALL TO anon, authenticated USING (false) WITH CHECK (false); "
                     f"END IF; "
                     f"END $$;"

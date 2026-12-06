@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   Calendar,
   Check,
   Edit3,
@@ -12,11 +13,15 @@ import {
   Tag,
   Trash2,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
+import { resolveProjectPermissions } from '../utils/permissions';
+import { LabelManagerPanel } from '../components/LabelManagerPanel';
 import {
   Project,
   ProjectMember,
@@ -61,6 +66,7 @@ const PRIORITIES: { id: TaskPriority; label: string }[] = [
 export function KanbanPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const { user } = useAuth();
+  const { activeWorkspace } = useWorkspace();
   const { pushToast } = useToast();
   const { joinRoom, leaveRoom, subscribe, connected, getUserPresence } = useWS();
 
@@ -72,12 +78,15 @@ export function KanbanPage() {
   const [search, setSearch] = useState('');
   const [priorityFilter, setPriorityFilter] = useState('');
   const [labelFilter, setLabelFilter] = useState('');
+  const [assigneeFilter, setAssigneeFilter] = useState('');
 
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dragOverCol, setDragOverCol] = useState<TaskStatus | null>(null);
   const [openMenuTaskId, setOpenMenuTaskId] = useState<string | null>(null);
   const [menuSection, setMenuSection] = useState<
     'main' | 'priority' | 'assignee' | 'status' | 'labels'
   >('main');
+  const [labelsModalOpen, setLabelsModalOpen] = useState(false);
 
   // New Task Modal
   const [createOpen, setCreateOpen] = useState(false);
@@ -105,7 +114,7 @@ export function KanbanPage() {
   const [detailLabels, setDetailLabels] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
-  const perms = new Set(project?.current_user_permissions || []);
+  const { perms, isLegacyBackend } = resolveProjectPermissions(project, activeWorkspace);
   const canCreateTasks = perms.has('create_tasks');
   const canChangeStatus = perms.has('change_task_status');
   const canAssignTasks = perms.has('assign_tasks');
@@ -162,7 +171,13 @@ export function KanbanPage() {
         );
       } else if (ev.type === 'task:updated' && ev.task) {
         setTasks((prev) => prev.map((t) => (t.id === ev.task.id ? ev.task : t)));
-        setViewTask((prev) => (prev && prev.id === ev.task.id ? ev.task : prev));
+        setViewTask((prev) => {
+          if (!prev || prev.id !== ev.task.id) return prev;
+          apiFetch<TaskComment[]>(`/tasks/${ev.task.id}/comments`)
+            .then(setComments)
+            .catch(() => {});
+          return ev.task;
+        });
         setEditTask((prev) => (prev && prev.id === ev.task.id ? ev.task : prev));
       } else if (ev.type === 'task:deleted' && ev.task_id) {
         setTasks((prev) => prev.filter((t) => t.id !== ev.task_id));
@@ -290,6 +305,8 @@ export function KanbanPage() {
       setCreateOpen(false);
       setNewTitle('');
       setNewDesc('');
+      setNewPriority('medium');
+      setNewAssignee('');
       setNewLabels([]);
       setNewDueDate('');
       pushToast('Task created', 'success');
@@ -359,6 +376,14 @@ export function KanbanPage() {
 
   const filteredTasks = tasks.filter((t) => {
     if (priorityFilter && t.priority !== priorityFilter) return false;
+    if (assigneeFilter === '__unassigned__' && t.assignee_id) return false;
+    if (
+      assigneeFilter &&
+      assigneeFilter !== '__unassigned__' &&
+      t.assignee_id !== assigneeFilter
+    ) {
+      return false;
+    }
     if (
       labelFilter &&
       !t.labels.some((lb) => lb.toLowerCase() === labelFilter.toLowerCase())
@@ -375,12 +400,21 @@ export function KanbanPage() {
     return true;
   });
 
+  const hasActiveFilters = Boolean(
+    search.trim() || priorityFilter || labelFilter || assigneeFilter
+  );
+
   const toggleLabelSelection = (
     name: string,
     current: string[],
     setter: React.Dispatch<React.SetStateAction<string[]>>
   ) => {
-    setter(current.includes(name) ? current.filter((x) => x !== name) : [...current, name]);
+    const exists = current.some((x) => x.toLowerCase() === name.toLowerCase());
+    setter(
+      exists
+        ? current.filter((x) => x.toLowerCase() !== name.toLowerCase())
+        : [...current, name]
+    );
   };
 
   return (
@@ -448,6 +482,46 @@ export function KanbanPage() {
             ))}
           </select>
 
+          <select
+            aria-label="Filter by assignee"
+            value={assigneeFilter}
+            onChange={(e) => setAssigneeFilter(e.target.value)}
+            className="px-2.5 py-1.5 text-xs rounded-[3px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-primary"
+          >
+            <option value="">All assignees</option>
+            <option value="__unassigned__">Unassigned</option>
+            {projMembers.map((m) => (
+              <option key={m.user_id} value={m.user_id}>
+                {m.user.full_name}
+              </option>
+            ))}
+          </select>
+
+          {hasActiveFilters && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setSearch('');
+                setPriorityFilter('');
+                setLabelFilter('');
+                setAssigneeFilter('');
+              }}
+            >
+              <X className="w-3.5 h-3.5" />
+              Clear
+            </Button>
+          )}
+
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setLabelsModalOpen(true)}
+          >
+            <Tag className="w-3.5 h-3.5" />
+            Labels
+          </Button>
+
           {canCreateTasks && (
             <Button
               size="sm"
@@ -463,6 +537,15 @@ export function KanbanPage() {
         </div>
       </div>
 
+      {isLegacyBackend && (
+        <div className="px-3.5 py-2 rounded-[3px] border border-amber-500/35 bg-amber-500/10 text-xs text-amber-200 flex items-center gap-2 shrink-0">
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+          <span>
+            Live backend API is running an older build — role-level permissions and label edits require redeploying the Render backend service.
+          </span>
+        </div>
+      )}
+
       {loading ? (
         <SkeletonList rows={5} />
       ) : (
@@ -474,15 +557,24 @@ export function KanbanPage() {
                 <section
                   key={col.id}
                   onDragOver={(e) => {
-                    if (canChangeStatus) e.preventDefault();
+                    if (canChangeStatus) {
+                      e.preventDefault();
+                      if (dragOverCol !== col.id) setDragOverCol(col.id);
+                    }
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverCol === col.id) setDragOverCol(null);
                   }}
                   onDrop={() => {
+                    setDragOverCol(null);
                     if (dragTaskId && canChangeStatus) {
                       handleMoveTask(dragTaskId, col.id);
                       setDragTaskId(null);
                     }
                   }}
-                  className="flex flex-col min-h-[380px] max-h-full"
+                  className={`flex flex-col min-h-[380px] max-h-full transition-colors ${
+                    dragOverCol === col.id ? 'bg-[var(--accent-soft)]' : ''
+                  }`}
                 >
                   <div className="px-3.5 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-2">
@@ -723,32 +815,56 @@ export function KanbanPage() {
                                       </>
                                     )}
 
-                                    {menuSection === 'labels' &&
-                                      labels.map((lb) => {
-                                        const active = t.labels.includes(lb.name);
-                                        return (
+                                    {menuSection === 'labels' && (
+                                      <>
+                                        {labels.length === 0 && (
+                                          <div className="px-2.5 py-2 text-[11px] text-muted">
+                                            No labels yet.
+                                          </div>
+                                        )}
+                                        {labels.map((lb) => {
+                                          const active = t.labels.some(
+                                            (x) => x.toLowerCase() === lb.name.toLowerCase()
+                                          );
+                                          return (
+                                            <button
+                                              key={lb.id}
+                                              type="button"
+                                              onClick={() => {
+                                                const nextLabels = active
+                                                  ? t.labels.filter(
+                                                      (x) => x.toLowerCase() !== lb.name.toLowerCase()
+                                                    )
+                                                  : [...t.labels, lb.name];
+                                                patchTask(t.id, { labels: nextLabels });
+                                              }}
+                                              className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                            >
+                                              <span className="flex items-center gap-2 truncate">
+                                                <span
+                                                  className="w-2.5 h-2.5 rounded-full shrink-0"
+                                                  style={{ backgroundColor: lb.color }}
+                                                />
+                                                <span className="truncate">{lb.name}</span>
+                                              </span>
+                                              {active && <Check className="w-3 h-3 text-[var(--accent)]" />}
+                                            </button>
+                                          );
+                                        })}
+                                        {canManageLabels && (
                                           <button
-                                            key={lb.id}
                                             type="button"
                                             onClick={() => {
-                                              const nextLabels = active
-                                                ? t.labels.filter((x) => x !== lb.name)
-                                                : [...t.labels, lb.name];
-                                              patchTask(t.id, { labels: nextLabels });
+                                              setOpenMenuTaskId(null);
+                                              setLabelsModalOpen(true);
                                             }}
-                                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+                                            className="w-full text-left px-2.5 py-1.5 text-[11px] text-[var(--accent)] hover:bg-[var(--bg-hover)] rounded-lg border-t border-[var(--border-subtle)] mt-1 cursor-pointer"
                                           >
-                                            <span className="flex items-center gap-2 truncate">
-                                              <span
-                                                className="w-2.5 h-2.5 rounded-full shrink-0"
-                                                style={{ backgroundColor: lb.color }}
-                                              />
-                                              <span className="truncate">{lb.name}</span>
-                                            </span>
-                                            {active && <Check className="w-3 h-3 text-[var(--accent)]" />}
+                                            + Create / edit labels
                                           </button>
-                                        );
-                                      })}
+                                        )}
+                                      </>
+                                    )}
                                   </div>
                                 )}
                               </div>
@@ -911,12 +1027,25 @@ export function KanbanPage() {
             />
           </div>
 
-          {labels.length > 0 && (
-            <div className="space-y-1.5">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-secondary">Labels</span>
+              {canManageLabels && (
+                <button
+                  type="button"
+                  onClick={() => setLabelsModalOpen(true)}
+                  className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  Manage labels
+                </button>
+              )}
+            </div>
+            {labels.length > 0 ? (
               <div className="flex flex-wrap gap-1.5">
                 {labels.map((lb) => {
-                  const selected = newLabels.includes(lb.name);
+                  const selected = newLabels.some(
+                    (x) => x.toLowerCase() === lb.name.toLowerCase()
+                  );
                   return (
                     <button
                       key={lb.id}
@@ -938,8 +1067,10 @@ export function KanbanPage() {
                   );
                 })}
               </div>
-            </div>
-          )}
+            ) : (
+              <p className="text-xs text-muted">No project labels defined yet.</p>
+            )}
+          </div>
 
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
@@ -1167,15 +1298,28 @@ export function KanbanPage() {
               />
             </div>
 
-            {labels.length > 0 && (
-              <div className="space-y-1.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-secondary flex items-center gap-1.5">
                   <Tag className="w-3.5 h-3.5 text-muted" />
                   Labels
                 </span>
+                {canManageLabels && (
+                  <button
+                    type="button"
+                    onClick={() => setLabelsModalOpen(true)}
+                    className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+                  >
+                    Manage labels
+                  </button>
+                )}
+              </div>
+              {labels.length > 0 ? (
                 <div className="flex flex-wrap gap-1.5">
                   {labels.map((lb) => {
-                    const selected = detailLabels.includes(lb.name);
+                    const selected = detailLabels.some(
+                      (x) => x.toLowerCase() === lb.name.toLowerCase()
+                    );
                     return (
                       <button
                         key={lb.id}
@@ -1197,8 +1341,10 @@ export function KanbanPage() {
                     );
                   })}
                 </div>
-              </div>
-            )}
+              ) : (
+                <p className="text-xs text-muted">No project labels defined yet.</p>
+              )}
+            </div>
 
             <div className="flex items-center justify-between pt-2">
               {canDeleteTasks ? (
@@ -1223,6 +1369,45 @@ export function KanbanPage() {
               </div>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Manage Project Labels Modal */}
+      <Modal
+        open={labelsModalOpen}
+        onClose={() => setLabelsModalOpen(false)}
+        title="Manage Project Labels"
+        wide
+      >
+        {projectId && (
+          <LabelManagerPanel
+            projectId={projectId}
+            labels={labels}
+            canManageLabels={canManageLabels}
+            onLabelsChange={setLabels}
+            onLabelRenamed={(updated, oldName) => {
+              if (oldName !== updated.name) {
+                setTasks((prev) =>
+                  prev.map((t) => ({
+                    ...t,
+                    labels: t.labels.map((n) =>
+                      n.toLowerCase() === oldName.toLowerCase() ? updated.name : n
+                    ),
+                  }))
+                );
+              }
+            }}
+            onLabelDeleted={(deleted) => {
+              setTasks((prev) =>
+                prev.map((t) => ({
+                  ...t,
+                  labels: t.labels.filter(
+                    (n) => n.toLowerCase() !== deleted.name.toLowerCase()
+                  ),
+                }))
+              );
+            }}
+          />
         )}
       </Modal>
     </div>

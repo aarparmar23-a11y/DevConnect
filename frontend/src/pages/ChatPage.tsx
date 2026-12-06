@@ -23,6 +23,7 @@ import { useWS } from '../contexts/WebSocketContext';
 import { useToast } from '../contexts/ToastContext';
 import { Channel, DMThread, FileItem, Message, Project } from '../types';
 import { Avatar, Badge, Button, Input, Modal } from '../components/ui/Primitives';
+import { resolveProjectPermissions } from '../utils/permissions';
 
 const QUICK_EMOJIS = ['🚀', '👍', '🔥', '👀', '✅', '❤️'];
 const PAGE_SIZE = 40;
@@ -73,7 +74,7 @@ export function ChatPage() {
   const typingTimerRef = useRef<number | null>(null);
   const messageCacheRef = useRef<Record<string, { items: OptimisticMessage[]; hasMore: boolean }>>({});
 
-  const perms = new Set(project?.current_user_permissions || []);
+  const { perms } = resolveProjectPermissions(project, activeWorkspace);
   const canSendMessages = !projectId || activeMode === 'dm' || perms.has('send_messages');
   const canEditOwnMessages = !projectId || activeMode === 'dm' || perms.has('edit_own_messages');
   const canDeleteAnyMessage = projectId ? perms.has('delete_messages') : false;

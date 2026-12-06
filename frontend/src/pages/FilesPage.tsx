@@ -24,6 +24,7 @@ import { useWS } from '../contexts/WebSocketContext';
 import { useToast } from '../contexts/ToastContext';
 import { FileActivity, FileItem, FolderItem, Project } from '../types';
 import { Badge, Button, EmptyState, Input, Modal, SkeletonList } from '../components/ui/Primitives';
+import { resolveProjectPermissions } from '../utils/permissions';
 
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -34,7 +35,7 @@ function formatBytes(bytes: number) {
 export function FilesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const { user } = useAuth();
-  const { members } = useWorkspace();
+  const { activeWorkspace, members } = useWorkspace();
   const { joinRoom, leaveRoom, subscribe, connected } = useWS();
   const { pushToast } = useToast();
 
@@ -66,7 +67,7 @@ export function FilesPage() {
 
   const uploadRef = useRef<HTMLInputElement>(null);
 
-  const perms = new Set(project?.current_user_permissions || []);
+  const { perms } = resolveProjectPermissions(project, activeWorkspace);
   const canUploadFiles = perms.has('upload_files');
   const canDownloadFiles = perms.has('download_files');
   const canDeleteFiles = perms.has('delete_files');
