@@ -81,7 +81,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 in your browser. Vite proxies `/api` and `/ws` directly to `http://localhost:8000`.
+Open dev-connect-livid.vercel.app in your browser. Vite proxies `/api` and `/ws` directly to `http://localhost:8000`.
 
 ## Demo Credentials (Seeded Automatically on Startup)
 
