@@ -50,8 +50,8 @@ devspace/
    docker compose up --build
    ```
 
-   - Web App: dev-connect-livid.vercel.app
-   - FastAPI Swagger Docs: http://localhost:8000/docs
+   - Web App: https://dev-connect-livid.vercel.app
+   - FastAPI Swagger Docs: https://dev-connect-livid.vercel.app/docs
    - Optional MinIO Object Storage: `docker compose --profile storage up --build` (set `STORAGE_BACKEND=minio` in `.env`)
 
 ## Local Development Setup (Without Docker)
