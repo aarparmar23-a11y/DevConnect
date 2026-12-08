@@ -50,8 +50,8 @@ devspace/
    docker compose up --build
    ```
 
-   - Web App: http://localhost:8080
-   - FastAPI Swagger Docs: http://localhost:8000/docs
+   - Web App: https://dev-connect-livid.vercel.app
+   - FastAPI Swagger Docs: https://dev-connect-livid.vercel.app/docs
    - Optional MinIO Object Storage: `docker compose --profile storage up --build` (set `STORAGE_BACKEND=minio` in `.env`)
 
 ## Local Development Setup (Without Docker)
@@ -81,7 +81,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173 in your browser. Vite proxies `/api` and `/ws` directly to `http://localhost:8000`.
+Open dev-connect-livid.vercel.app in your browser. Vite proxies `/api` and `/ws` directly to `http://localhost:8000`.
 
 ## Demo Credentials (Seeded Automatically on Startup)
 
