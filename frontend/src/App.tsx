@@ -46,7 +46,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (loading) {
     return (
       <div className="h-[100dvh] surface-canvas flex items-center justify-center text-sm text-secondary">
-        Loading DevSpace…
+        Loading OUTPOST…
       </div>
     );
   }

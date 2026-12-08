@@ -78,7 +78,7 @@ class AIAssistantService:
         snippet = text_content[:8000]
         return await cls.generate_completion(
             prompt=f"Summarize the following file ({filename}) concisely for a developer team:\n\n{snippet}",
-            system="You are DevSpace Assistant, a concise software engineering assistant.",
+            system="You are OUTPOST Assistant, a concise software engineering assistant.",
         )
 
     @classmethod
@@ -91,5 +91,5 @@ class AIAssistantService:
         )
         return await cls.generate_completion(
             prompt=prompt,
-            system="You are DevSpace Assistant, a concise engineering project analyst.",
+            system="You are OUTPOST Assistant, a concise engineering project analyst.",
         )

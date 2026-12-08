@@ -169,7 +169,7 @@ export function SettingsPage() {
       <section className="surface-card rounded-[3px] p-5 space-y-3">
         <h2 className="kicker">Appearance</h2>
         <p className="text-xs text-secondary">
-          Choose how DevSpace renders. System mode automatically matches your OS preference.
+          Choose how OUTPOST renders. System mode automatically matches your OS preference.
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           {(

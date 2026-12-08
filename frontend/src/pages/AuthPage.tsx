@@ -35,7 +35,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
     try {
       if (mode === 'login') {
         await login(email, password);
-        pushToast('Welcome back to DevSpace', 'success');
+        pushToast('Welcome back to OUTPOST', 'success');
         navigate(from, { replace: true });
       } else if (mode === 'register') {
         await register({ email, username, full_name: fullName, password });
@@ -103,7 +103,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
           </Link>
           <Link to="/" className="flex items-center gap-2 font-semibold text-sm text-primary">
             <BrandLogo size={24} />
-            DevSpace
+            OUTPOST
           </Link>
         </div>
 
@@ -115,7 +115,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
               {mode === 'reset' && 'Credential Recovery'}
             </div>
             <h1 className="font-display text-2xl font-normal text-primary tracking-tight">
-              {mode === 'login' && 'Sign in to DevSpace'}
+              {mode === 'login' && 'Sign in to OUTPOST'}
               {mode === 'register' && 'Create developer account'}
               {mode === 'reset' && 'Reset password'}
             </h1>

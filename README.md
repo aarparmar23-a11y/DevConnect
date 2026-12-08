@@ -1,6 +1,6 @@
-# DevSpace — All-in-One Developer Collaboration Platform
+# OUTPOST — All-in-One Developer Collaboration Platform
 
-DevSpace combines Discord-style real-time communication, GitHub repository collaboration, Google Drive-style file management, and Trello-style Kanban project management into a single dark-first developer workspace.
+OUTPOST combines Discord-style real-time communication, GitHub repository collaboration, Google Drive-style file management, and Trello-style Kanban project management into a single dark-first developer workspace.
 
 ## Architecture & Tech Stack
 

@@ -13,7 +13,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_NAME: str = "DevSpace"
+    APP_NAME: str = "OUTPOST"
     ENVIRONMENT: str = "development"  # "development" | "production"
     DEBUG: bool = True
     SEED_DEMO_DATA: bool = True

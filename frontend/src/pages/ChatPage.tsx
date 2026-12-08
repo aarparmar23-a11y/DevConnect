@@ -163,7 +163,7 @@ export function ChatPage() {
         const more = headers.get('X-Has-More') === 'true';
         const serverMs = headers.get('X-Process-Time-Ms');
         console.debug(
-          `[DevSpace Chat] loaded ${list.length} msgs for ${room} in ${Math.round(
+          `[OUTPOST Chat] loaded ${list.length} msgs for ${room} in ${Math.round(
             performance.now() - t0
           )}ms (server=${serverMs || '?'}ms)`
         );
@@ -334,7 +334,7 @@ export function ChatPage() {
         body: JSON.stringify(payload),
       });
       console.debug(
-        `[DevSpace Chat] persisted ${created.id} in ${Math.round(
+        `[OUTPOST Chat] persisted ${created.id} in ${Math.round(
           performance.now() - t0
         )}ms (server=${headers.get('X-Process-Time-Ms') || '?'}ms)`
       );

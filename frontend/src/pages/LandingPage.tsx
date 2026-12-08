@@ -56,7 +56,7 @@ export function LandingPage() {
         <div className="max-w-6xl mx-auto px-6 h-13 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-3">
             <BrandLogo size={24} />
-            <span className="font-semibold tracking-tight text-sm">DevSpace</span>
+            <span className="font-semibold tracking-tight text-sm">OUTPOST</span>
             <span className="hidden sm:inline text-[10px] font-mono text-muted border-l border-[var(--border-subtle)] pl-3">
               SYS // WORKSPACE
             </span>
@@ -111,7 +111,7 @@ export function LandingPage() {
 
             <div className="lg:col-span-5 space-y-5 lg:border-l lg:border-[var(--border-subtle)] lg:pl-8">
               <p className="text-sm text-secondary leading-relaxed">
-                DevSpace consolidates real-time engineering channels, calendar &amp; notice boards,
+                OUTPOST consolidates real-time engineering channels, calendar &amp; notice boards,
                 permissioned project files, and GitHub repository telemetry into a single
                 keyboard-first interface.
               </p>
@@ -144,7 +144,7 @@ export function LandingPage() {
               <div className="flex items-center gap-3 text-secondary">
                 <span className="text-primary font-medium">ACME-ENG</span>
                 <span className="text-muted">/</span>
-                <span>devspace-core</span>
+                <span>outpost-core</span>
               </div>
               <div className="flex items-center gap-4 text-[10px] uppercase tracking-wider">
                 <span className="text-muted hidden sm:inline">4 MODULES ACTIVE</span>
@@ -256,7 +256,7 @@ export function LandingPage() {
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] font-mono text-muted">
           <span className="inline-flex items-center gap-2">
             <BrandLogo size={18} />
-            <span>DEVSPACE // COLLABORATION WORKSPACE</span>
+            <span>OUTPOST // COLLABORATION WORKSPACE</span>
           </span>
           <span>FASTAPI · POSTGRESQL · REACT · WEBSOCKETS</span>
         </div>

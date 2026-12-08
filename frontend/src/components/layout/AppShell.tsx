@@ -630,14 +630,14 @@ export function AppShell() {
             </button>
             <Link
               to="/app"
-              aria-label="DevSpace Home"
+              aria-label="OUTPOST Home"
               className="inline-flex items-center shrink-0 hover:opacity-90 transition-opacity"
             >
               <BrandLogo size={22} />
             </Link>
             <div className="flex items-center gap-2 text-xs text-secondary truncate font-mono">
               <span className="font-semibold text-primary truncate">
-                {activeWorkspace?.name || 'DevSpace'}
+                {activeWorkspace?.name || 'OUTPOST'}
               </span>
               {activeProject && (
                 <>
