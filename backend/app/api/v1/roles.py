@@ -5,7 +5,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import get_current_user, get_effective_project_context, require_project_permission
 from app.db.session import get_db
@@ -41,13 +41,17 @@ def _slugify_role(name: str) -> str:
     return slug or "custom-role"
 
 
-def _serialize_role(db: Session, role: ProjectRole) -> ProjectRoleOut:
+def _serialize_role(
+    db: Session, role: ProjectRole, member_count: Optional[int] = None
+) -> ProjectRoleOut:
     perms = get_role_permission_map(db, role)
-    count = (
-        db.query(ProjectMember)
-        .filter(ProjectMember.project_id == role.project_id, ProjectMember.role_id == role.id)
-        .count()
-    )
+    if member_count is None:
+        member_count = (
+            db.query(func.count(ProjectMember.id))
+            .filter(ProjectMember.project_id == role.project_id, ProjectMember.role_id == role.id)
+            .scalar()
+            or 0
+        )
     return ProjectRoleOut(
         id=role.id,
         project_id=role.project_id,
@@ -58,14 +62,22 @@ def _serialize_role(db: Session, role: ProjectRole) -> ProjectRoleOut:
         is_owner=role.is_owner,
         position=role.position,
         permissions=perms,
-        member_count=count,
+        member_count=member_count,
     )
 
 
 def _serialize_invitation(db: Session, inv: ProjectInvitation) -> ProjectInvitationOut:
-    proj = db.get(Project, inv.project_id)
-    inviter = db.get(User, inv.inviter_id) if inv.inviter_id else None
-    invited_user = db.get(User, inv.invited_user_id) if inv.invited_user_id else None
+    proj = inv.project if "project" in inv.__dict__ else db.get(Project, inv.project_id)
+    inviter = (
+        inv.inviter
+        if "inviter" in inv.__dict__
+        else (db.get(User, inv.inviter_id) if inv.inviter_id else None)
+    )
+    invited_user = (
+        inv.invited_user
+        if "invited_user" in inv.__dict__
+        else (db.get(User, inv.invited_user_id) if inv.invited_user_id else None)
+    )
     return ProjectInvitationOut(
         id=inv.id,
         project_id=inv.project_id,
@@ -93,14 +105,22 @@ def list_project_roles(
 ):
     require_project_permission(db, project_id, current_user.id, "view_project")
     ensure_project_default_roles(db, project_id)
-    db.commit()
+    if db.new or db.dirty:
+        db.commit()
     roles = (
         db.query(ProjectRole)
+        .options(selectinload(ProjectRole.permissions))
         .filter(ProjectRole.project_id == project_id)
         .order_by(ProjectRole.position.asc(), ProjectRole.created_at.asc())
         .all()
     )
-    return [_serialize_role(db, r) for r in roles]
+    counts = dict(
+        db.query(ProjectMember.role_id, func.count(ProjectMember.id))
+        .filter(ProjectMember.project_id == project_id, ProjectMember.role_id.isnot(None))
+        .group_by(ProjectMember.role_id)
+        .all()
+    )
+    return [_serialize_role(db, r, member_count=counts.get(r.id, 0)) for r in roles]
 
 
 @router.post(
@@ -458,6 +478,11 @@ def list_project_invitations(
     require_project_permission(db, project_id, current_user.id, "invite_members")
     rows = (
         db.query(ProjectInvitation)
+        .options(
+            selectinload(ProjectInvitation.project),
+            selectinload(ProjectInvitation.inviter),
+            selectinload(ProjectInvitation.invited_user),
+        )
         .filter(ProjectInvitation.project_id == project_id)
         .order_by(ProjectInvitation.created_at.desc())
         .limit(50)
@@ -653,6 +678,11 @@ def list_my_pending_project_invitations(
     now = datetime.now(timezone.utc)
     rows = (
         db.query(ProjectInvitation)
+        .options(
+            selectinload(ProjectInvitation.project),
+            selectinload(ProjectInvitation.inviter),
+            selectinload(ProjectInvitation.invited_user),
+        )
         .filter(
             ProjectInvitation.status == "pending",
             or_(
@@ -664,6 +694,7 @@ def list_my_pending_project_invitations(
         .all()
     )
     active: list[ProjectInvitation] = []
+    expired_any = False
     for inv in rows:
         exp = (
             inv.expires_at
@@ -672,9 +703,11 @@ def list_my_pending_project_invitations(
         )
         if exp < now:
             inv.status = "expired"
+            expired_any = True
         else:
             active.append(inv)
-    db.commit()
+    if expired_any:
+        db.commit()
     return [_serialize_invitation(db, inv) for inv in active]
 
 

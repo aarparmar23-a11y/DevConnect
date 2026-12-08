@@ -2,7 +2,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import get_current_user, require_project_permission
 from app.db.session import get_db
@@ -71,11 +71,17 @@ def list_tasks(
     assignee_id: Optional[str] = Query(default=None),
     label: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
+    limit: int = Query(default=500, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     require_project_permission(db, project_id, current_user.id, "view_tasks")
-    query = db.query(Task).filter(Task.project_id == project_id)
+    query = (
+        db.query(Task)
+        .options(joinedload(Task.assignee), joinedload(Task.reporter))
+        .filter(Task.project_id == project_id)
+    )
     if status_filter:
         query = query.filter(Task.status == status_filter)
     if priority:
@@ -85,7 +91,7 @@ def list_tasks(
     if q:
         query = query.filter(Task.title.ilike(f"%{q.strip()}%"))
 
-    tasks = query.order_by(Task.position.asc(), Task.created_at.desc()).all()
+    tasks = query.order_by(Task.position.asc(), Task.created_at.desc()).offset(offset).limit(limit).all()
     if label:
         target_label = label.strip().lower()
         tasks = [
@@ -93,7 +99,38 @@ def list_tasks(
             for t in tasks
             if any((lb or "").strip().lower() == target_label for lb in (t.labels or []))
         ]
-    return [_serialize_task(db, t) for t in tasks]
+    if not tasks:
+        return []
+
+    task_ids = [t.id for t in tasks]
+    comment_counts = dict(
+        db.query(TaskComment.task_id, func.count(TaskComment.id))
+        .filter(TaskComment.task_id.in_(task_ids))
+        .group_by(TaskComment.task_id)
+        .all()
+    )
+    return [
+        TaskOut(
+            id=t.id,
+            workspace_id=t.workspace_id,
+            project_id=t.project_id,
+            title=t.title,
+            description=t.description,
+            status=t.status,
+            priority=t.priority,
+            position=t.position,
+            assignee_id=t.assignee_id,
+            assignee=UserSummary.model_validate(t.assignee) if t.assignee else None,
+            reporter_id=t.reporter_id,
+            reporter=UserSummary.model_validate(t.reporter) if t.reporter else None,
+            due_date=t.due_date,
+            labels=t.labels or [],
+            comment_count=comment_counts.get(t.id, 0),
+            created_at=t.created_at,
+            updated_at=t.updated_at,
+        )
+        for t in tasks
+    ]
 
 
 @router.post("/projects/{project_id}/tasks", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
@@ -301,24 +338,22 @@ def list_task_comments(
     require_project_permission(db, task.project_id, current_user.id, "view_tasks")
     comments = (
         db.query(TaskComment)
+        .options(joinedload(TaskComment.author))
         .filter(TaskComment.task_id == task_id)
         .order_by(TaskComment.created_at.asc())
         .all()
     )
-    out = []
-    for c in comments:
-        author = db.get(User, c.author_id) if c.author_id else None
-        out.append(
-            TaskCommentOut(
-                id=c.id,
-                task_id=c.task_id,
-                author_id=c.author_id,
-                author=UserSummary.model_validate(author) if author else None,
-                content=c.content,
-                created_at=c.created_at,
-            )
+    return [
+        TaskCommentOut(
+            id=c.id,
+            task_id=c.task_id,
+            author_id=c.author_id,
+            author=UserSummary.model_validate(c.author) if c.author else None,
+            content=c.content,
+            created_at=c.created_at,
         )
-    return out
+        for c in comments
+    ]
 
 
 @router.post("/tasks/{task_id}/comments", response_model=TaskCommentOut, status_code=status.HTTP_201_CREATED)

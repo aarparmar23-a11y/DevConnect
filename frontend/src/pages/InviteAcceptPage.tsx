@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, Layers, XCircle } from 'lucide-react';
+import { CheckCircle2, XCircle } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useToast } from '../contexts/ToastContext';
 import { ProjectInvitation, ProjectMember, Workspace } from '../types';
 import { Badge, Button } from '../components/ui/Primitives';
+import { BrandLogo } from '../components/ui/BrandLogo';
 
 export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 'project' }) {
   const { token } = useParams<{ token: string }>();
@@ -81,8 +82,8 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
   return (
     <div className="min-h-[100dvh] surface-canvas flex items-center justify-center p-5">
       <div className="surface-card rounded-[4px] p-6 max-w-md w-full space-y-5 text-center">
-        <div className="w-10 h-10 rounded-[3px] bg-[var(--accent)] text-[var(--accent-text)] flex items-center justify-center mx-auto">
-          <Layers className="w-4 h-4" />
+        <div className="flex justify-center">
+          <BrandLogo size={42} />
         </div>
         <div>
           <h1 className="text-xl font-bold text-primary">

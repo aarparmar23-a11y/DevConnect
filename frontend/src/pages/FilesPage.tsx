@@ -17,7 +17,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { apiFetch, getFileDownloadUrl } from '../api/client';
+import { apiFetch, getCachedApiData, getFileDownloadUrl } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
@@ -39,17 +39,36 @@ export function FilesPage() {
   const { joinRoom, leaveRoom, subscribe, connected } = useWS();
   const { pushToast } = useToast();
 
-  const [project, setProject] = useState<Project | null>(null);
-  const [folders, setFolders] = useState<FolderItem[]>([]);
-  const [files, setFiles] = useState<FileItem[]>([]);
-  const [activities, setActivities] = useState<FileActivity[]>([]);
+  const [project, setProject] = useState<Project | null>(() =>
+    projectId ? getCachedApiData<Project>(`/projects/${projectId}`) ?? null : null
+  );
+  const [folders, setFolders] = useState<FolderItem[]>(() =>
+    projectId ? getCachedApiData<FolderItem[]>(`/projects/${projectId}/folders?parent_id=`) ?? [] : []
+  );
+  const [files, setFiles] = useState<FileItem[]>(() =>
+    projectId ? getCachedApiData<FileItem[]>(`/projects/${projectId}/files?folder_id=root`) ?? [] : []
+  );
+  const [activities, setActivities] = useState<FileActivity[]>(() =>
+    projectId ? getCachedApiData<FileActivity[]>(`/projects/${projectId}/file-activity`) ?? [] : []
+  );
   const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
   const [breadcrumbs, setBreadcrumbs] = useState<{ id: string | null; name: string }[]>([
     { id: null, name: 'Root' },
   ]);
   const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [loading, setLoading] = useState(() =>
+    !(projectId && getCachedApiData<FileItem[]>(`/projects/${projectId}/files?folder_id=root`))
+  );
   const [uploading, setUploading] = useState(false);
+  const wasConnectedRef = useRef(connected);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const [newFolderOpen, setNewFolderOpen] = useState(false);
   const [folderName, setFolderName] = useState('');
@@ -74,34 +93,39 @@ export function FilesPage() {
 
   const loadFiles = useCallback(async (quiet = false) => {
     if (!projectId) return;
-    if (!quiet) setLoading(true);
+    const trimmed = debouncedSearch.trim();
+    const folderQuery = currentFolderId ? `parent_id=${currentFolderId}` : 'parent_id=';
+    const fileQuery = trimmed
+      ? `q=${encodeURIComponent(trimmed)}`
+      : `folder_id=${currentFolderId || 'root'}`;
+    if (!quiet && !getCachedApiData<FileItem[]>(`/projects/${projectId}/files?${fileQuery}`)) {
+      setLoading(true);
+    }
     try {
-      const folderQuery = currentFolderId ? `parent_id=${currentFolderId}` : 'parent_id=';
-      const fileQuery = search.trim()
-        ? `q=${encodeURIComponent(search.trim())}`
-        : `folder_id=${currentFolderId || 'root'}`;
       const [proj, fdList, fList, actList] = await Promise.all([
         apiFetch<Project>(`/projects/${projectId}`),
-        apiFetch<FolderItem[]>(`/projects/${projectId}/folders?${folderQuery}`),
+        trimmed
+          ? Promise.resolve([] as FolderItem[])
+          : apiFetch<FolderItem[]>(`/projects/${projectId}/folders?${folderQuery}`),
         apiFetch<FileItem[]>(`/projects/${projectId}/files?${fileQuery}`),
         apiFetch<FileActivity[]>(`/projects/${projectId}/file-activity`),
       ]);
       setProject(proj);
-      setFolders(search.trim() ? [] : fdList);
+      setFolders(trimmed ? [] : fdList);
       setFiles(fList);
       setActivities(actList);
     } catch (err: any) {
       if (!quiet) pushToast(err.message || 'Failed to load files', 'error');
     } finally {
-      if (!quiet) setLoading(false);
+      setLoading(false);
     }
-  }, [projectId, currentFolderId, search, pushToast]);
+  }, [projectId, currentFolderId, debouncedSearch, pushToast]);
 
   useEffect(() => {
     loadFiles();
   }, [loadFiles]);
 
-  // Real-time file synchronization
+  // Real-time file synchronization (incremental state updates when payload carries item)
   useEffect(() => {
     if (!projectId) return;
     const room = `project:${projectId}`;
@@ -109,7 +133,31 @@ export function FilesPage() {
 
     const unsub = subscribe((ev) => {
       if (ev.room && ev.room !== room) return;
-      if (ev.type === 'file:created' || ev.type === 'file:updated' || ev.type === 'file:deleted') {
+      if (ev.type === 'file:created' && ev.file) {
+        setFiles((prev) =>
+          prev.some((f) => f.id === ev.file.id)
+            ? prev
+            : (ev.file.folder_id || null) === currentFolderId
+            ? [ev.file, ...prev]
+            : prev
+        );
+      } else if (ev.type === 'file:updated' && ev.file) {
+        setFiles((prev) => prev.map((f) => (f.id === ev.file.id ? ev.file : f)));
+      } else if (ev.type === 'file:updated' && ev.folder) {
+        setFolders((prev) => {
+          const exists = prev.some((fd) => fd.id === ev.folder.id);
+          if (exists) return prev.map((fd) => (fd.id === ev.folder.id ? ev.folder : fd));
+          return (ev.folder.parent_id || null) === currentFolderId ? [...prev, ev.folder] : prev;
+        });
+      } else if (ev.type === 'file:deleted') {
+        if (ev.file_id) {
+          setFiles((prev) => prev.filter((f) => f.id !== ev.file_id));
+        } else if (ev.folder_id) {
+          setFolders((prev) => prev.filter((fd) => fd.id !== ev.folder_id));
+        } else {
+          loadFiles(true);
+        }
+      } else if (ev.type === 'file:created' || ev.type === 'file:updated') {
         loadFiles(true);
       } else if (ev.type === 'role:updated' || ev.type === 'member:updated') {
         apiFetch<Project>(`/projects/${projectId}`).then(setProject).catch(() => {});
@@ -120,12 +168,14 @@ export function FilesPage() {
       unsub();
       leaveRoom(room);
     };
-  }, [projectId, joinRoom, leaveRoom, subscribe, loadFiles]);
+  }, [projectId, currentFolderId, joinRoom, leaveRoom, subscribe, loadFiles]);
 
+  // Only refresh after an actual false -> true reconnect
   useEffect(() => {
-    if (connected && projectId) {
+    if (connected && !wasConnectedRef.current && projectId) {
       loadFiles(true);
     }
+    wasConnectedRef.current = connected;
   }, [connected, projectId, loadFiles]);
 
   const openFolder = (folder: FolderItem) => {

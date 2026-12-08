@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDMixin, utcnow
@@ -245,6 +245,9 @@ class RolePermission(Base, UUIDMixin):
 
 class ProjectInvitation(Base, UUIDMixin):
     __tablename__ = "project_invitations"
+    __table_args__ = (
+        Index("ix_proj_invites_user_status", "invited_user_id", "status"),
+    )
 
     project_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True

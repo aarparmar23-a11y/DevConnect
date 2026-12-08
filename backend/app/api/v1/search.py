@@ -81,26 +81,26 @@ def global_search(
     ]
 
     # Messages (channels in accessible projects)
-    channel_ids = [
-        c.id
-        for c in db.query(Channel)
+    channel_rows = (
+        db.query(Channel)
         .filter(
             Channel.workspace_id == workspace_id,
             or_(Channel.project_id.is_(None), Channel.project_id.in_(accessible_project_ids) if accessible_project_ids else False),
         )
         .all()
-    ]
+    )
+    channels_by_id = {c.id: c for c in channel_rows}
     messages_res = []
-    if channel_ids:
+    if channels_by_id:
         msgs = (
             db.query(Message)
-            .filter(Message.channel_id.in_(channel_ids), Message.content.ilike(pattern))
+            .filter(Message.channel_id.in_(list(channels_by_id.keys())), Message.content.ilike(pattern))
             .order_by(Message.created_at.desc())
             .limit(12)
             .all()
         )
         for m in msgs:
-            ch = db.get(Channel, m.channel_id)
+            ch = channels_by_id.get(m.channel_id)
             messages_res.append(
                 SearchResultItem(
                     kind="message",
@@ -125,16 +125,33 @@ def global_search(
         .limit(15)
         .all()
     )
+    restricted_ids = [
+        f.id
+        for f in files
+        if f.visibility == "restricted"
+        and ws_member.role not in ("owner", "admin")
+        and f.uploaded_by_id != current_user.id
+    ]
+    permitted_file_ids: set[str] = set()
+    if restricted_ids:
+        permitted_file_ids = {
+            row[0]
+            for row in db.query(FilePermission.file_id)
+            .filter(
+                FilePermission.file_id.in_(restricted_ids),
+                FilePermission.user_id == current_user.id,
+            )
+            .all()
+        }
     files_res = []
     for f in files:
-        if f.visibility == "restricted" and ws_member.role not in ("owner", "admin") and f.uploaded_by_id != current_user.id:
-            perm = (
-                db.query(FilePermission)
-                .filter(FilePermission.file_id == f.id, FilePermission.user_id == current_user.id)
-                .first()
-            )
-            if not perm:
-                continue
+        if (
+            f.visibility == "restricted"
+            and ws_member.role not in ("owner", "admin")
+            and f.uploaded_by_id != current_user.id
+            and f.id not in permitted_file_ids
+        ):
+            continue
         files_res.append(
             SearchResultItem(
                 kind="file",

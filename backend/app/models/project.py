@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDMixin, utcnow
@@ -44,6 +44,10 @@ class ProjectMember(Base, UUIDMixin):
 
 class ActivityLog(Base, UUIDMixin):
     __tablename__ = "activity_logs"
+    __table_args__ = (
+        Index("ix_activity_logs_ws_created", "workspace_id", "created_at"),
+        Index("ix_activity_logs_proj_created", "project_id", "created_at"),
+    )
 
     workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     project_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True)

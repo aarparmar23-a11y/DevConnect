@@ -3,8 +3,9 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import (
     get_current_user,
@@ -60,17 +61,43 @@ def list_workspaces(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    memberships = (
-        db.query(WorkspaceMember)
+    rows = (
+        db.query(WorkspaceMember, Workspace)
+        .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
         .filter(WorkspaceMember.user_id == current_user.id)
         .all()
     )
-    results = []
-    for m in memberships:
-        ws = db.get(Workspace, m.workspace_id)
-        if ws:
-            results.append(_serialize_workspace(db, ws, m.role))
-    return results
+    if not rows:
+        return []
+
+    ws_ids = [ws.id for _, ws in rows]
+    member_counts = dict(
+        db.query(WorkspaceMember.workspace_id, func.count(WorkspaceMember.id))
+        .filter(WorkspaceMember.workspace_id.in_(ws_ids))
+        .group_by(WorkspaceMember.workspace_id)
+        .all()
+    )
+    project_counts = dict(
+        db.query(Project.workspace_id, func.count(Project.id))
+        .filter(Project.workspace_id.in_(ws_ids))
+        .group_by(Project.workspace_id)
+        .all()
+    )
+    return [
+        WorkspaceOut(
+            id=ws.id,
+            name=ws.name,
+            slug=ws.slug,
+            description=ws.description,
+            icon_color=ws.icon_color,
+            owner_id=ws.owner_id,
+            created_at=ws.created_at,
+            current_user_role=m.role,
+            member_count=member_counts.get(ws.id, 0),
+            project_count=project_counts.get(ws.id, 0),
+        )
+        for m, ws in rows
+    ]
 
 
 @router.post("", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
@@ -117,6 +144,7 @@ def my_pending_invitations(
 ):
     invites = (
         db.query(WorkspaceInvitation)
+        .options(joinedload(WorkspaceInvitation.workspace))
         .filter(
             WorkspaceInvitation.email == current_user.email.lower(),
             WorkspaceInvitation.status == "pending",
@@ -124,23 +152,20 @@ def my_pending_invitations(
         .order_by(WorkspaceInvitation.created_at.desc())
         .all()
     )
-    out = []
-    for inv in invites:
-        ws = db.get(Workspace, inv.workspace_id)
-        out.append(
-            WorkspaceInvitationOut(
-                id=inv.id,
-                workspace_id=inv.workspace_id,
-                workspace_name=ws.name if ws else None,
-                email=inv.email,
-                role=inv.role,
-                token=inv.token,
-                status=inv.status,
-                expires_at=inv.expires_at,
-                created_at=inv.created_at,
-            )
+    return [
+        WorkspaceInvitationOut(
+            id=inv.id,
+            workspace_id=inv.workspace_id,
+            workspace_name=inv.workspace.name if inv.workspace else None,
+            email=inv.email,
+            role=inv.role,
+            token=inv.token,
+            status=inv.status,
+            expires_at=inv.expires_at,
+            created_at=inv.created_at,
         )
-    return out
+        for inv in invites
+    ]
 
 
 @router.post("/invitations/{token}/accept", response_model=WorkspaceOut)
@@ -270,24 +295,22 @@ def list_members(
     get_workspace_membership(db, workspace_id, current_user.id)
     members = (
         db.query(WorkspaceMember)
+        .options(joinedload(WorkspaceMember.user))
         .filter(WorkspaceMember.workspace_id == workspace_id)
         .all()
     )
-    out = []
-    for m in members:
-        user = db.get(User, m.user_id)
-        if user:
-            out.append(
-                WorkspaceMemberOut(
-                    id=m.id,
-                    workspace_id=m.workspace_id,
-                    user_id=m.user_id,
-                    role=m.role,
-                    joined_at=m.joined_at,
-                    user=UserSummary.model_validate(user),
-                )
-            )
-    return out
+    return [
+        WorkspaceMemberOut(
+            id=m.id,
+            workspace_id=m.workspace_id,
+            user_id=m.user_id,
+            role=m.role,
+            joined_at=m.joined_at,
+            user=UserSummary.model_validate(m.user),
+        )
+        for m in members
+        if m.user is not None
+    ]
 
 
 @router.patch("/{workspace_id}/members/{member_user_id}", response_model=WorkspaceMemberOut)
@@ -459,33 +482,34 @@ def invite_member(
 @router.get("/{workspace_id}/activity", response_model=List[ActivityLogOut])
 def workspace_activity(
     workspace_id: str,
+    limit: int = Query(default=40, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     get_workspace_membership(db, workspace_id, current_user.id)
     logs = (
         db.query(ActivityLog)
+        .options(joinedload(ActivityLog.actor))
         .filter(ActivityLog.workspace_id == workspace_id)
         .order_by(ActivityLog.created_at.desc())
-        .limit(40)
+        .offset(offset)
+        .limit(limit)
         .all()
     )
-    out = []
-    for item in logs:
-        actor = db.get(User, item.actor_id) if item.actor_id else None
-        out.append(
-            ActivityLogOut(
-                id=item.id,
-                workspace_id=item.workspace_id,
-                project_id=item.project_id,
-                actor_id=item.actor_id,
-                actor=UserSummary.model_validate(actor) if actor else None,
-                action_type=item.action_type,
-                summary=item.summary,
-                entity_type=item.entity_type,
-                entity_id=item.entity_id,
-                metadata_json=item.metadata_json,
-                created_at=item.created_at,
-            )
+    return [
+        ActivityLogOut(
+            id=item.id,
+            workspace_id=item.workspace_id,
+            project_id=item.project_id,
+            actor_id=item.actor_id,
+            actor=UserSummary.model_validate(item.actor) if item.actor else None,
+            action_type=item.action_type,
+            summary=item.summary,
+            entity_type=item.entity_type,
+            entity_id=item.entity_id,
+            metadata_json=item.metadata_json,
+            created_at=item.created_at,
         )
-    return out
+        for item in logs
+    ]

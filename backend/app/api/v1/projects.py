@@ -1,7 +1,8 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.deps import (
     get_current_user,
@@ -30,6 +31,7 @@ from app.schemas.core import (
 from app.services.activity import create_notification, record_activity
 from app.services.rbac import (
     ensure_project_default_roles,
+    get_effective_project_context_batch,
     get_role_permission_map,
     resolve_member_role,
 )
@@ -81,26 +83,80 @@ def list_projects(
     current_user: User = Depends(get_current_user),
 ):
     ws_member = get_workspace_membership(db, workspace_id, current_user.id)
+    workspace = db.get(Workspace, workspace_id)
     projects = (
         db.query(Project)
         .filter(Project.workspace_id == workspace_id)
         .order_by(Project.created_at.desc())
         .all()
     )
-    visible = []
-    for p in projects:
-        if ws_member.role in ("owner", "admin"):
-            visible.append(_serialize_project(db, p, current_user.id))
-        else:
-            pm = (
-                db.query(ProjectMember)
-                .filter(ProjectMember.project_id == p.id, ProjectMember.user_id == current_user.id)
-                .first()
+    if not projects:
+        return []
+
+    if ws_member.role in ("owner", "admin"):
+        visible_projects = projects
+    else:
+        member_proj_ids = {
+            row[0]
+            for row in db.query(ProjectMember.project_id)
+            .filter(
+                ProjectMember.project_id.in_([p.id for p in projects]),
+                ProjectMember.user_id == current_user.id,
             )
-            if pm:
-                visible.append(_serialize_project(db, p, current_user.id))
-    db.commit()
-    return visible
+            .all()
+        }
+        visible_projects = [p for p in projects if p.id in member_proj_ids]
+
+    if not visible_projects:
+        return []
+
+    vis_ids = [p.id for p in visible_projects]
+    member_counts = dict(
+        db.query(ProjectMember.project_id, func.count(ProjectMember.id))
+        .filter(ProjectMember.project_id.in_(vis_ids))
+        .group_by(ProjectMember.project_id)
+        .all()
+    )
+    task_counts = dict(
+        db.query(Task.project_id, func.count(Task.id))
+        .filter(Task.project_id.in_(vis_ids))
+        .group_by(Task.project_id)
+        .all()
+    )
+    channel_counts = dict(
+        db.query(Channel.project_id, func.count(Channel.id))
+        .filter(Channel.project_id.in_(vis_ids))
+        .group_by(Channel.project_id)
+        .all()
+    )
+    ctx_map = get_effective_project_context_batch(
+        db, visible_projects, ws_member, workspace, current_user.id
+    )
+    if db.new or db.dirty:
+        db.commit()
+
+    return [
+        ProjectOut(
+            id=p.id,
+            workspace_id=p.workspace_id,
+            name=p.name,
+            key=p.key,
+            description=p.description,
+            readme=p.readme,
+            color=p.color,
+            status=p.status,
+            created_by_id=p.created_by_id,
+            created_at=p.created_at,
+            updated_at=p.updated_at,
+            member_count=member_counts.get(p.id, 0),
+            task_count=task_counts.get(p.id, 0),
+            channel_count=channel_counts.get(p.id, 0),
+            current_user_role_name=ctx_map[p.id][0].name if ctx_map[p.id][0] else None,
+            current_user_role_color=ctx_map[p.id][0].color if ctx_map[p.id][0] else None,
+            current_user_permissions=sorted(ctx_map[p.id][1]),
+        )
+        for p in visible_projects
+    ]
 
 
 @router.post("/workspaces/{workspace_id}/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
@@ -183,7 +239,8 @@ def get_project(
 ):
     proj, _ = verify_project_access(db, project_id, current_user.id)
     out = _serialize_project(db, proj, current_user.id)
-    db.commit()
+    if db.new or db.dirty:
+        db.commit()
     return out
 
 
@@ -239,12 +296,20 @@ def list_project_members(
     current_user: User = Depends(get_current_user),
 ):
     proj, _, _, _, _ = require_project_permission(db, project_id, current_user.id, "view_project")
-    members = db.query(ProjectMember).filter(ProjectMember.project_id == project_id).all()
+    roles_by_slug = ensure_project_default_roles(db, project_id)
+    members = (
+        db.query(ProjectMember)
+        .options(
+            joinedload(ProjectMember.user),
+            joinedload(ProjectMember.project_role),
+        )
+        .filter(ProjectMember.project_id == project_id)
+        .all()
+    )
     out = []
     for pm in members:
-        u = db.get(User, pm.user_id)
-        if u:
-            role_obj = resolve_member_role(db, proj, pm)
+        if pm.user is not None:
+            role_obj = resolve_member_role(db, proj, pm, roles_by_slug=roles_by_slug)
             out.append(
                 ProjectMemberOut(
                     id=pm.id,
@@ -255,10 +320,11 @@ def list_project_members(
                     role_name=role_obj.name,
                     role_color=role_obj.color,
                     added_at=pm.added_at,
-                    user=UserSummary.model_validate(u),
+                    user=UserSummary.model_validate(pm.user),
                 )
             )
-    db.commit()
+    if db.new or db.dirty:
+        db.commit()
     return out
 
 
@@ -394,33 +460,34 @@ def remove_project_member(
 @router.get("/projects/{project_id}/activity", response_model=List[ActivityLogOut])
 def project_activity(
     project_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     verify_project_access(db, project_id, current_user.id)
     logs = (
         db.query(ActivityLog)
+        .options(joinedload(ActivityLog.actor))
         .filter(ActivityLog.project_id == project_id)
         .order_by(ActivityLog.created_at.desc())
-        .limit(50)
+        .offset(offset)
+        .limit(limit)
         .all()
     )
-    out = []
-    for item in logs:
-        actor = db.get(User, item.actor_id) if item.actor_id else None
-        out.append(
-            ActivityLogOut(
-                id=item.id,
-                workspace_id=item.workspace_id,
-                project_id=item.project_id,
-                actor_id=item.actor_id,
-                actor=UserSummary.model_validate(actor) if actor else None,
-                action_type=item.action_type,
-                summary=item.summary,
-                entity_type=item.entity_type,
-                entity_id=item.entity_id,
-                metadata_json=item.metadata_json,
-                created_at=item.created_at,
-            )
+    return [
+        ActivityLogOut(
+            id=item.id,
+            workspace_id=item.workspace_id,
+            project_id=item.project_id,
+            actor_id=item.actor_id,
+            actor=UserSummary.model_validate(item.actor) if item.actor else None,
+            action_type=item.action_type,
+            summary=item.summary,
+            entity_type=item.entity_type,
+            entity_id=item.entity_id,
+            metadata_json=item.metadata_json,
+            created_at=item.created_at,
         )
-    return out
+        for item in logs
+    ]

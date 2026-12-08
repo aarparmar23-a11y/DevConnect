@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, Moon, Sun } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Button } from '../components/ui/Primitives';
+import { BrandLogo } from '../components/ui/BrandLogo';
 
 const MODULES = [
   {
@@ -14,9 +15,9 @@ const MODULES = [
   },
   {
     index: '02',
-    code: 'KNB / 05',
-    title: 'Five-Stage Kanban',
-    desc: 'Structured sprint flow across Backlog, To Do, In Progress, Review, and Done with custom labels, priorities, and comments.',
+    code: 'CAL / NTB',
+    title: 'Calendar & Notice Board',
+    desc: 'Interactive month and week schedule synced with pinned notices, Kanban columns, and table views.',
   },
   {
     index: '03',
@@ -54,9 +55,7 @@ export function LandingPage() {
       <header className="sticky top-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur-sm">
         <div className="max-w-6xl mx-auto px-6 h-13 flex items-center justify-between">
           <Link to="/" className="flex items-center gap-3">
-            <span className="w-5 h-5 rounded-[2px] bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center font-mono text-[10px] font-semibold">
-              D
-            </span>
+            <BrandLogo size={24} />
             <span className="font-semibold tracking-tight text-sm">DevSpace</span>
             <span className="hidden sm:inline text-[10px] font-mono text-muted border-l border-[var(--border-subtle)] pl-3">
               SYS // WORKSPACE
@@ -112,7 +111,7 @@ export function LandingPage() {
 
             <div className="lg:col-span-5 space-y-5 lg:border-l lg:border-[var(--border-subtle)] lg:pl-8">
               <p className="text-sm text-secondary leading-relaxed">
-                DevSpace consolidates real-time engineering channels, five-stage Kanban execution,
+                DevSpace consolidates real-time engineering channels, calendar &amp; notice boards,
                 permissioned project files, and GitHub repository telemetry into a single
                 keyboard-first interface.
               </p>
@@ -164,7 +163,7 @@ export function LandingPage() {
                     # general
                   </div>
                   <div className="px-2.5 py-1.5 text-secondary"># backend-api</div>
-                  <div className="px-2.5 py-1.5 text-secondary">Kanban Board (06)</div>
+                  <div className="px-2.5 py-1.5 text-secondary">Notice Board (06)</div>
                   <div className="px-2.5 py-1.5 text-secondary">Shared Drive</div>
                   <div className="px-2.5 py-1.5 text-secondary">GitHub Sync</div>
                 </div>
@@ -191,7 +190,7 @@ export function LandingPage() {
                       <span className="text-[10px] font-mono text-muted tabular-nums">10:18</span>
                     </div>
                     <p className="text-xs text-secondary leading-relaxed">
-                      Moved "Audit file permission matrix" to Review on the Kanban board.
+                      Pinned "Audit file permission matrix" to Notice Board · Due Dec 10.
                     </p>
                   </div>
                 </div>
@@ -255,7 +254,10 @@ export function LandingPage() {
 
       <footer className="border-t border-[var(--border-subtle)] py-5 px-6">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] font-mono text-muted">
-          <span>DEVSPACE // COLLABORATION WORKSPACE</span>
+          <span className="inline-flex items-center gap-2">
+            <BrandLogo size={18} />
+            <span>DEVSPACE // COLLABORATION WORKSPACE</span>
+          </span>
           <span>FASTAPI · POSTGRESQL · REACT · WEBSOCKETS</span>
         </div>
       </footer>

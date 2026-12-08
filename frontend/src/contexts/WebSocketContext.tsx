@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { apiFetch, getStoredAccessToken, getWsUrl } from '../api/client';
 import { PresenceStatus, UserProfile } from '../types';
 import { useAuth } from './AuthContext';
@@ -301,20 +301,33 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user?.id, pushToast]);
 
+  const value = useMemo(
+    () => ({
+      connected,
+      onlineUserIds,
+      presenceMap,
+      getUserPresence,
+      updatePresence,
+      sendEvent,
+      joinRoom,
+      leaveRoom,
+      subscribe,
+    }),
+    [
+      connected,
+      onlineUserIds,
+      presenceMap,
+      getUserPresence,
+      updatePresence,
+      sendEvent,
+      joinRoom,
+      leaveRoom,
+      subscribe,
+    ]
+  );
+
   return (
-    <WebSocketContext.Provider
-      value={{
-        connected,
-        onlineUserIds,
-        presenceMap,
-        getUserPresence,
-        updatePresence,
-        sendEvent,
-        joinRoom,
-        leaveRoom,
-        subscribe,
-      }}
-    >
+    <WebSocketContext.Provider value={value}>
       {children}
     </WebSocketContext.Provider>
   );

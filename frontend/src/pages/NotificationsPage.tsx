@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Bell, BellRing, Check, CheckCheck } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, getCachedApiData } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useWS } from '../contexts/WebSocketContext';
 import { NotificationItem } from '../types';
 import { Badge, Button, EmptyState, SkeletonList } from '../components/ui/Primitives';
 
 export function NotificationsPage() {
-  const [items, setItems] = useState<NotificationItem[]>([]);
+  const [items, setItems] = useState<NotificationItem[]>(() =>
+    getCachedApiData<NotificationItem[]>('/notifications?unread_only=false') ?? []
+  );
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() =>
+    !getCachedApiData<NotificationItem[]>('/notifications?unread_only=false')
+  );
   const [pushPerm, setPushPerm] = useState<NotificationPermission>(
     typeof window !== 'undefined' && 'Notification' in window
       ? window.Notification.permission
@@ -21,11 +25,12 @@ export function NotificationsPage() {
   const navigate = useNavigate();
 
   const load = useCallback(async () => {
-    setLoading(true);
+    const path = `/notifications?unread_only=${unreadOnly ? 'true' : 'false'}`;
+    if (!getCachedApiData<NotificationItem[]>(path)) {
+      setLoading(true);
+    }
     try {
-      const list = await apiFetch<NotificationItem[]>(
-        `/notifications?unread_only=${unreadOnly ? 'true' : 'false'}`
-      );
+      const list = await apiFetch<NotificationItem[]>(path);
       setItems(list);
     } catch (err: any) {
       pushToast(err.message || 'Failed to load notifications', 'error');
@@ -37,23 +42,24 @@ export function NotificationsPage() {
   useEffect(() => {
     load();
     const unsub = subscribe((ev) => {
-      if (ev.type === 'notification:new') {
-        load();
+      if (ev.type === 'notification:new' && ev.notification) {
+        const n = ev.notification as NotificationItem;
+        setItems((prev) => (prev.some((x) => x.id === n.id) ? prev : [n, ...prev]));
       }
     });
     return unsub;
   }, [load, subscribe]);
 
   const markRead = async (id: string, link?: string | null) => {
-    await apiFetch(`/notifications/${id}/read`, { method: 'POST' });
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-    window.dispatchEvent(new Event('devspace:notifications-changed'));
     if (link) navigate(link);
+    await apiFetch(`/notifications/${id}/read`, { method: 'POST' });
+    window.dispatchEvent(new Event('devspace:notifications-changed'));
   };
 
   const markAll = async () => {
-    await apiFetch('/notifications/read-all', { method: 'POST' });
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    await apiFetch('/notifications/read-all', { method: 'POST' });
     window.dispatchEvent(new Event('devspace:notifications-changed'));
     pushToast('All notifications marked as read', 'success');
   };

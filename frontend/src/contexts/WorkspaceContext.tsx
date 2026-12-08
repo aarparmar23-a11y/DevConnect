@@ -1,5 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch } from '../api/client';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { apiFetch, getCachedApiData, getStoredAccessToken } from '../api/client';
 import { Project, Workspace, WorkspaceInvitation, WorkspaceMember } from '../types';
 import { useAuth } from './AuthContext';
 
@@ -21,7 +21,7 @@ const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 const ACTIVE_WS_KEY = 'devspace_active_workspace_id';
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, sessionVersion } = useAuth();
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(() =>
     localStorage.getItem(ACTIVE_WS_KEY)
@@ -35,13 +35,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
 
   const refreshWorkspaces = useCallback(async () => {
-    if (!user) {
+    if (!user || !getStoredAccessToken()) {
       setWorkspaces([]);
       setProjects([]);
       setMembers([]);
       return;
     }
-    setLoading(true);
+    const cached = getCachedApiData<Workspace[]>('/workspaces');
+    if (cached && cached.length > 0) {
+      setWorkspaces(cached);
+    } else {
+      setLoading(true);
+    }
     try {
       const list = await apiFetch<Workspace[]>('/workspaces');
       setWorkspaces(list);
@@ -51,13 +56,15 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setActiveWorkspaceId(match.id);
         localStorage.setItem(ACTIVE_WS_KEY, match.id);
       }
+    } catch {
+      // AuthContext handles 401/logout state cleanly
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user?.id, sessionVersion]);
 
   const refreshInvites = useCallback(async () => {
-    if (!user) {
+    if (!user || !getStoredAccessToken()) {
       setPendingInvites([]);
       return;
     }
@@ -67,25 +74,39 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore
     }
-  }, [user]);
+  }, [user?.id, sessionVersion]);
 
   const refreshProjects = useCallback(async () => {
-    if (!user || !activeWorkspace) {
+    if (!user || !activeWorkspace || !getStoredAccessToken()) {
       setProjects([]);
       return;
     }
-    const list = await apiFetch<Project[]>(`/workspaces/${activeWorkspace.id}/projects`);
-    setProjects(list);
-  }, [user, activeWorkspace?.id]);
+    const path = `/workspaces/${activeWorkspace.id}/projects`;
+    const cached = getCachedApiData<Project[]>(path);
+    if (cached) setProjects(cached);
+    try {
+      const list = await apiFetch<Project[]>(path);
+      setProjects(list);
+    } catch {
+      // ignore on auth invalidation
+    }
+  }, [user?.id, activeWorkspace?.id, sessionVersion]);
 
   const refreshMembers = useCallback(async () => {
-    if (!user || !activeWorkspace) {
+    if (!user || !activeWorkspace || !getStoredAccessToken()) {
       setMembers([]);
       return;
     }
-    const list = await apiFetch<WorkspaceMember[]>(`/workspaces/${activeWorkspace.id}/members`);
-    setMembers(list);
-  }, [user, activeWorkspace?.id]);
+    const path = `/workspaces/${activeWorkspace.id}/members`;
+    const cached = getCachedApiData<WorkspaceMember[]>(path);
+    if (cached) setMembers(cached);
+    try {
+      const list = await apiFetch<WorkspaceMember[]>(path);
+      setMembers(list);
+    } catch {
+      // ignore on auth invalidation
+    }
+  }, [user?.id, activeWorkspace?.id, sessionVersion]);
 
   useEffect(() => {
     refreshWorkspaces();
@@ -99,27 +120,42 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activeWorkspace?.id, refreshProjects, refreshMembers]);
 
-  const selectWorkspace = (workspaceId: string) => {
+  const selectWorkspace = useCallback((workspaceId: string) => {
     setActiveWorkspaceId(workspaceId);
     localStorage.setItem(ACTIVE_WS_KEY, workspaceId);
-  };
+  }, []);
+
+  const contextValue = useMemo(
+    () => ({
+      workspaces,
+      activeWorkspace,
+      projects,
+      members,
+      pendingInvites,
+      loading,
+      selectWorkspace,
+      refreshWorkspaces,
+      refreshProjects,
+      refreshMembers,
+      refreshInvites,
+    }),
+    [
+      workspaces,
+      activeWorkspace,
+      projects,
+      members,
+      pendingInvites,
+      loading,
+      selectWorkspace,
+      refreshWorkspaces,
+      refreshProjects,
+      refreshMembers,
+      refreshInvites,
+    ]
+  );
 
   return (
-    <WorkspaceContext.Provider
-      value={{
-        workspaces,
-        activeWorkspace,
-        projects,
-        members,
-        pendingInvites,
-        loading,
-        selectWorkspace,
-        refreshWorkspaces,
-        refreshProjects,
-        refreshMembers,
-        refreshInvites,
-      }}
-    >
+    <WorkspaceContext.Provider value={contextValue}>
       {children}
     </WorkspaceContext.Provider>
   );

@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowLeft, KeyRound, Terminal } from 'lucide-react';
+import { ArrowLeft, KeyRound } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { apiFetch } from '../api/client';
 import { Button, Input } from '../components/ui/Primitives';
+import { BrandLogo } from '../components/ui/BrandLogo';
 
 type Mode = 'login' | 'register' | 'reset';
 
@@ -100,12 +101,10 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
             <ArrowLeft className="w-3.5 h-3.5" />
             Index
           </Link>
-          <div className="flex items-center gap-2 font-semibold text-sm">
-            <span className="w-5 h-5 rounded-[2px] bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center font-mono text-[10px]">
-              D
-            </span>
+          <Link to="/" className="flex items-center gap-2 font-semibold text-sm text-primary">
+            <BrandLogo size={24} />
             DevSpace
-          </div>
+          </Link>
         </div>
 
         <div className="surface-card rounded-[4px] p-6 space-y-5">
@@ -121,7 +120,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
               {mode === 'reset' && 'Reset password'}
             </h1>
             <p className="text-xs text-secondary mt-1">
-              {mode === 'login' && 'Access workspaces, channels, Drive files, and Kanban boards.'}
+              {mode === 'login' && 'Access workspaces, channels, Drive files, and Notice Boards.'}
               {mode === 'register' && 'Provision your account to join or create a workspace.'}
               {mode === 'reset' &&
                 (resetStep === 'request'
@@ -228,7 +227,7 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
                 onClick={handleDemoLogin}
                 disabled={loading}
               >
-                <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />
+                <BrandLogo size={16} />
                 Sign in with Demo Account
               </Button>
               <p className="text-[11px] font-mono text-muted text-center">

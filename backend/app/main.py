@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import jwt
 from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
@@ -25,6 +26,7 @@ from app.services.websocket import ws_manager
 settings = get_settings()
 
 _INSECURE_JWT_PREFIX = "devspace-local-insecure"
+_last_heartbeat_persist: dict[str, float] = {}
 
 
 @asynccontextmanager
@@ -57,6 +59,8 @@ app = FastAPI(
     description="All-in-one developer collaboration platform API",
     lifespan=lifespan,
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=800)
 
 app.add_middleware(
     CORSMiddleware,
@@ -136,22 +140,28 @@ def get_workspace_presence(workspace_id: str, token: str = Query(...)):
         raise HTTPException(status_code=401, detail="Invalid token")
 
     online_ids = ws_manager.get_online_users(workspace_id)
+    online_set = set(online_ids)
     statuses: dict[str, str] = {}
     db = SessionLocal()
     try:
         get_workspace_membership(db, workspace_id, user_id)
         rows = (
-            db.query(User)
+            db.query(
+                User.id,
+                User.presence_status,
+                UserPresence.manual_status,
+                UserPresence.is_online,
+            )
             .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+            .outerjoin(UserPresence, UserPresence.user_id == User.id)
             .filter(WorkspaceMember.workspace_id == workspace_id)
             .all()
         )
-        for u in rows:
-            pres = db.get(UserPresence, u.id)
-            if u.id in online_ids:
-                statuses[u.id] = pres.manual_status if pres else (u.presence_status or "online")
+        for uid, u_status, manual_status, pres_online in rows:
+            if uid in online_set:
+                statuses[uid] = manual_status or u_status or "online"
             else:
-                statuses[u.id] = "offline" if (not pres or not pres.is_online) else (u.presence_status or "online")
+                statuses[uid] = "offline" if not pres_online else (u_status or "online")
     finally:
         db.close()
 
@@ -287,10 +297,9 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)):
         return
     ws_ids, user_name, initial_status = conn_info
 
-    await ws_manager.connect(websocket, user_id, ws_ids, status=initial_status)
-    await websocket.send_json({"type": "connected", "user_id": user_id, "status": initial_status})
-
     try:
+        await ws_manager.connect(websocket, user_id, ws_ids, status=initial_status)
+        await websocket.send_json({"type": "connected", "user_id": user_id, "status": initial_status})
         while True:
             data = await websocket.receive_json()
             event = data.get("type")
@@ -322,14 +331,18 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)):
                         return_exceptions=True,
                     )
             elif event == "presence:heartbeat":
-                db = SessionLocal()
-                try:
-                    pres = db.get(UserPresence, user_id)
-                    if pres:
-                        pres.last_seen_at = datetime.now(timezone.utc)
+                now_mono = time.monotonic()
+                if now_mono - _last_heartbeat_persist.get(user_id, 0.0) >= 90.0:
+                    _last_heartbeat_persist[user_id] = now_mono
+                    db = SessionLocal()
+                    try:
+                        db.query(UserPresence).filter(UserPresence.user_id == user_id).update(
+                            {"last_seen_at": datetime.now(timezone.utc)},
+                            synchronize_session=False,
+                        )
                         db.commit()
-                finally:
-                    db.close()
+                    finally:
+                        db.close()
             elif event in ("typing:start", "typing:stop") and isinstance(room, str):
                 await ws_manager.broadcast_to_room(
                     room,

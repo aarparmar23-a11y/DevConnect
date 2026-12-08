@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.config import get_settings
 from app.core.deps import (
@@ -84,10 +84,10 @@ def _can_access_file(db: Session, file_item: FileItem, user_id: str, required: s
 
 
 def _serialize_file(db: Session, f: FileItem) -> FileItemOut:
-    uploader = db.get(User, f.uploaded_by_id) if f.uploaded_by_id else None
+    uploader = f.uploaded_by if "uploaded_by" in f.__dict__ else (db.get(User, f.uploaded_by_id) if f.uploaded_by_id else None)
     perms_out = []
     for p in f.permissions:
-        u = db.get(User, p.user_id)
+        u = p.user if "user" in p.__dict__ else db.get(User, p.user_id)
         if u:
             perms_out.append(
                 FilePermissionOut(
@@ -233,11 +233,22 @@ def list_files(
     project_id: str,
     folder_id: Optional[str] = Query(default=None),
     q: Optional[str] = Query(default=None),
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    require_project_permission(db, project_id, current_user.id, "view_files")
-    query = db.query(FileItem).filter(FileItem.project_id == project_id)
+    _, ws_member, _, role, allowed = require_project_permission(
+        db, project_id, current_user.id, "view_files"
+    )
+    query = (
+        db.query(FileItem)
+        .options(
+            joinedload(FileItem.uploaded_by),
+            selectinload(FileItem.permissions).joinedload(FilePermission.user),
+        )
+        .filter(FileItem.project_id == project_id)
+    )
     if q:
         query = query.filter(FileItem.name.ilike(f"%{q.strip()}%"))
     elif folder_id is not None:
@@ -246,12 +257,17 @@ def list_files(
         else:
             query = query.filter(FileItem.folder_id == folder_id)
 
-    files = query.order_by(FileItem.created_at.desc()).all()
-    visible = [
-        _serialize_file(db, f)
-        for f in files
-        if _can_access_file(db, f, current_user.id, "view")
-    ]
+    files = query.order_by(FileItem.created_at.desc()).offset(offset).limit(limit).all()
+    is_admin_or_owner = ws_member.role in ("owner", "admin") or role.is_owner
+    visible = []
+    for f in files:
+        if (
+            is_admin_or_owner
+            or f.uploaded_by_id == current_user.id
+            or f.visibility != "restricted"
+            or any(p.user_id == current_user.id for p in f.permissions)
+        ):
+            visible.append(_serialize_file(db, f))
     return visible
 
 
@@ -594,30 +610,31 @@ def delete_file(
 @router.get("/projects/{project_id}/file-activity", response_model=List[FileActivityOut])
 def list_file_activity(
     project_id: str,
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     require_project_permission(db, project_id, current_user.id, "view_files")
     logs = (
         db.query(FileActivity)
+        .options(joinedload(FileActivity.actor))
         .filter(FileActivity.project_id == project_id)
         .order_by(FileActivity.created_at.desc())
-        .limit(50)
+        .offset(offset)
+        .limit(limit)
         .all()
     )
-    out = []
-    for entry in logs:
-        actor = db.get(User, entry.actor_id) if entry.actor_id else None
-        out.append(
-            FileActivityOut(
-                id=entry.id,
-                file_id=entry.file_id,
-                file_name=entry.file_name,
-                actor_id=entry.actor_id,
-                actor=UserSummary.model_validate(actor) if actor else None,
-                action=entry.action,
-                details=entry.details,
-                created_at=entry.created_at,
-            )
+    return [
+        FileActivityOut(
+            id=entry.id,
+            file_id=entry.file_id,
+            file_name=entry.file_name,
+            actor_id=entry.actor_id,
+            actor=UserSummary.model_validate(entry.actor) if entry.actor else None,
+            action=entry.action,
+            details=entry.details,
+            created_at=entry.created_at,
         )
-    return out
+        for entry in logs
+    ]

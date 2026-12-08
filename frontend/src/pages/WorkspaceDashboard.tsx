@@ -2,14 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
+  Calendar,
   FolderKanban,
   Hash,
-  KanbanSquare,
   Plus,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, getCachedApiData } from '../api/client';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
 import { useToast } from '../contexts/ToastContext';
@@ -31,7 +31,11 @@ export function WorkspaceDashboard() {
   const { pushToast } = useToast();
   const navigate = useNavigate();
 
-  const [activity, setActivity] = useState<ActivityLog[]>([]);
+  const [activity, setActivity] = useState<ActivityLog[]>(() =>
+    activeWorkspace
+      ? getCachedApiData<ActivityLog[]>(`/workspaces/${activeWorkspace.id}/activity`) ?? []
+      : []
+  );
   const [actLoading, setActLoading] = useState(false);
 
   const [newProjOpen, setNewProjOpen] = useState(false);
@@ -49,8 +53,15 @@ export function WorkspaceDashboard() {
 
   useEffect(() => {
     if (!activeWorkspace) return;
-    setActLoading(true);
-    apiFetch<ActivityLog[]>(`/workspaces/${activeWorkspace.id}/activity`)
+    const path = `/workspaces/${activeWorkspace.id}/activity`;
+    const cached = getCachedApiData<ActivityLog[]>(path);
+    if (cached) {
+      setActivity(cached);
+      setActLoading(false);
+    } else {
+      setActLoading(true);
+    }
+    apiFetch<ActivityLog[]>(path)
       .then(setActivity)
       .catch(() => {})
       .finally(() => setActLoading(false));
@@ -202,7 +213,7 @@ export function WorkspaceDashboard() {
             <EmptyState
               icon={<FolderKanban className="w-4 h-4" />}
               title="No projects in this workspace"
-              description="Projects group your channels, Kanban boards, shared files, and GitHub repositories."
+              description="Projects group your channels, Notice Boards, shared files, and GitHub repositories."
               action={
                 <Button size="sm" onClick={() => setNewProjOpen(true)}>
                   <Plus className="w-3.5 h-3.5" /> Create First Project
@@ -247,8 +258,9 @@ export function WorkspaceDashboard() {
                       <Link
                         to={`/app/projects/${p.id}/tasks`}
                         className="inline-flex items-center gap-1 hover:text-primary"
+                        title="Notice Board"
                       >
-                        <KanbanSquare className="w-3 h-3" />
+                        <Calendar className="w-3 h-3" />
                         {p.task_count}
                       </Link>
                     </div>

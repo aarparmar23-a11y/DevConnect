@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
+  Calendar,
   Check,
   Copy,
   Edit3,
   FolderOpen,
   GitBranch,
   Hash,
-  KanbanSquare,
   Plus,
   Settings,
   Shield,
@@ -19,7 +19,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, getCachedApiData } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
@@ -112,14 +112,28 @@ export function ProjectOverview() {
   const { pushToast } = useToast();
   const navigate = useNavigate();
 
-  const [project, setProject] = useState<Project | null>(null);
-  const [projMembers, setProjMembers] = useState<ProjectMember[]>([]);
-  const [roles, setRoles] = useState<ProjectRole[]>([]);
-  const [labels, setLabels] = useState<TaskLabel[]>([]);
+  const [project, setProject] = useState<Project | null>(() =>
+    projectId ? getCachedApiData<Project>(`/projects/${projectId}`) ?? null : null
+  );
+  const [projMembers, setProjMembers] = useState<ProjectMember[]>(() =>
+    projectId ? getCachedApiData<ProjectMember[]>(`/projects/${projectId}/members`) ?? [] : []
+  );
+  const [roles, setRoles] = useState<ProjectRole[]>(() =>
+    projectId ? getCachedApiData<ProjectRole[]>(`/projects/${projectId}/roles`) ?? [] : []
+  );
+  const [labels, setLabels] = useState<TaskLabel[]>(() =>
+    projectId ? getCachedApiData<TaskLabel[]>(`/projects/${projectId}/labels`) ?? [] : []
+  );
   const [invitations, setInvitations] = useState<ProjectInvitation[]>([]);
-  const [activity, setActivity] = useState<ActivityLog[]>([]);
-  const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [activity, setActivity] = useState<ActivityLog[]>(() =>
+    projectId ? getCachedApiData<ActivityLog[]>(`/projects/${projectId}/activity`) ?? [] : []
+  );
+  const [aiStatus, setAiStatus] = useState<AIStatus | null>(() =>
+    getCachedApiData<AIStatus>('/ai/status') ?? null
+  );
+  const [loading, setLoading] = useState(() =>
+    !(projectId && getCachedApiData<Project>(`/projects/${projectId}`))
+  );
 
   // Settings & Governance Modal
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -162,7 +176,9 @@ export function ProjectOverview() {
   const loadData = useCallback(
     async (quiet = false) => {
       if (!projectId) return;
-      if (!quiet) setLoading(true);
+      if (!quiet && !getCachedApiData<Project>(`/projects/${projectId}`)) {
+        setLoading(true);
+      }
       try {
         const [p, pm, rList, lList, act, ai] = await Promise.all([
           apiFetch<Project>(`/projects/${projectId}`),
@@ -212,27 +228,35 @@ export function ProjectOverview() {
     loadData();
   }, [loadData]);
 
-  // Real-time project sync
+  // Real-time project sync (update state incrementally where possible)
   useEffect(() => {
     if (!projectId) return;
     const room = `project:${projectId}`;
     joinRoom(room);
     const unsub = subscribe((ev) => {
       if (ev.room && ev.room !== room) return;
-      if (
+      if (ev.type === 'label:created' && ev.label) {
+        setLabels((prev) =>
+          prev.some((lb) => lb.id === ev.label.id) ? prev : [...prev, ev.label]
+        );
+      } else if (ev.type === 'label:updated' && ev.label) {
+        setLabels((prev) => prev.map((lb) => (lb.id === ev.label.id ? ev.label : lb)));
+      } else if (ev.type === 'label:deleted' && ev.label_id) {
+        setLabels((prev) => prev.filter((lb) => lb.id !== ev.label_id));
+      } else if (ev.type === 'task:created') {
+        setProject((prev) => (prev ? { ...prev, task_count: prev.task_count + 1 } : prev));
+        apiFetch<ActivityLog[]>(`/projects/${projectId}/activity`).then(setActivity).catch(() => {});
+      } else if (ev.type === 'task:deleted') {
+        setProject((prev) =>
+          prev ? { ...prev, task_count: Math.max(0, prev.task_count - 1) } : prev
+        );
+        apiFetch<ActivityLog[]>(`/projects/${projectId}/activity`).then(setActivity).catch(() => {});
+      } else if (
         ev.type === 'project:updated' ||
         ev.type === 'member:added' ||
         ev.type === 'member:updated' ||
         ev.type === 'member:removed' ||
-        ev.type === 'role:updated' ||
-        ev.type === 'label:created' ||
-        ev.type === 'label:updated' ||
-        ev.type === 'label:deleted' ||
-        ev.type === 'task:created' ||
-        ev.type === 'task:updated' ||
-        ev.type === 'task:deleted' ||
-        ev.type === 'file:created' ||
-        ev.type === 'file:deleted'
+        ev.type === 'role:updated'
       ) {
         loadData(true);
       }
@@ -531,12 +555,12 @@ export function ProjectOverview() {
           className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
         >
           <div className="flex items-center justify-between text-muted">
-            <KanbanSquare className="w-3.5 h-3.5 text-primary" />
-            <span className="text-[10px] font-mono tabular-nums">{project.task_count} TASKS</span>
+            <Calendar className="w-3.5 h-3.5 text-primary" />
+            <span className="text-[10px] font-mono tabular-nums">{project.task_count} ITEMS</span>
           </div>
           <div>
-            <div className="text-[13px] font-semibold text-primary">Kanban Board</div>
-            <div className="text-[11px] text-secondary">5-stage execution</div>
+            <div className="text-[13px] font-semibold text-primary">Notice Board</div>
+            <div className="text-[11px] text-secondary">Calendar &amp; notices</div>
           </div>
         </Link>
 

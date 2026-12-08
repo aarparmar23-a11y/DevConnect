@@ -1,37 +1,54 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Bell } from 'lucide-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, getCachedApiData } from '../api/client';
+import { useAuth } from '../contexts/AuthContext';
 import { useWS } from '../contexts/WebSocketContext';
 
 export function NotificationBell() {
-  const [unread, setUnread] = useState(0);
+  const { user } = useAuth();
+  const [unread, setUnread] = useState<number>(
+    () => getCachedApiData<{ count: number }>('/notifications/unread-count')?.count ?? 0
+  );
   const { connected, subscribe } = useWS();
+  const wasConnectedRef = useRef(connected);
 
-  const loadCount = () => {
+  const loadCount = useCallback(() => {
     apiFetch<{ count: number }>('/notifications/unread-count')
       .then((res) => setUnread(res.count))
       .catch(() => {});
-  };
+  }, []);
 
   useEffect(() => {
     loadCount();
     const unsub = subscribe((ev) => {
-      if (ev.type === 'notification:new') loadCount();
+      if (ev.type === 'notification:new') {
+        if (!ev.notification || ev.notification.actor_id !== user?.id) {
+          setUnread((prev) => prev + 1);
+        }
+      }
     });
     const onLocalChange = () => loadCount();
     window.addEventListener('devspace:notifications-changed', onLocalChange);
-    // Only poll as a fallback when WebSocket is disconnected
-    let timer: number | undefined;
-    if (!connected) {
-      timer = window.setInterval(loadCount, 60000);
-    }
     return () => {
-      if (timer) clearInterval(timer);
       window.removeEventListener('devspace:notifications-changed', onLocalChange);
       unsub();
     };
-  }, [connected, subscribe]);
+  }, [loadCount, subscribe, user?.id]);
+
+  // Poll only while WS is disconnected; refresh once on reconnect after drop
+  useEffect(() => {
+    if (connected) {
+      if (!wasConnectedRef.current) {
+        loadCount();
+      }
+      wasConnectedRef.current = true;
+      return;
+    }
+    wasConnectedRef.current = false;
+    const timer = window.setInterval(loadCount, 60000);
+    return () => clearInterval(timer);
+  }, [connected, loadCount]);
 
   return (
     <Link

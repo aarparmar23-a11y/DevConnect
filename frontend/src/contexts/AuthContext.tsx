@@ -2,14 +2,17 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   apiFetch,
   clearStoredTokens,
+  getCachedUserProfile,
   getStoredAccessToken,
   getStoredRefreshToken,
+  setCachedUserProfile,
   setStoredTokens,
 } from '../api/client';
 import { TokenPair, UserProfile } from '../types';
 
 interface AuthContextValue {
   user: UserProfile | null;
+  sessionVersion: number;
   loading: boolean;
   login: (email: string, password: string) => Promise<UserProfile>;
   register: (data: { email: string; username: string; full_name: string; password: string }) => Promise<UserProfile>;
@@ -21,18 +24,27 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<UserProfile | null>(() => {
+    if (!getStoredAccessToken()) return null;
+    return getCachedUserProfile<UserProfile>();
+  });
+  const [sessionVersion, setSessionVersion] = useState(0);
+  const [loading, setLoading] = useState(() => {
+    if (!getStoredAccessToken()) return false;
+    return !getCachedUserProfile<UserProfile>();
+  });
 
   const refreshUser = useCallback(async () => {
     const token = getStoredAccessToken();
     if (!token) {
+      setCachedUserProfile(null);
       setUser(null);
       setLoading(false);
       return;
     }
     try {
       const me = await apiFetch<UserProfile>('/auth/me');
+      setCachedUserProfile(me);
       setUser(me);
     } catch {
       clearStoredTokens();
@@ -53,7 +65,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify({ email, password }),
     });
     setStoredTokens(data.access_token, data.refresh_token);
+    setCachedUserProfile(data.user);
     setUser(data.user);
+    setSessionVersion((v) => v + 1);
     return data.user;
   };
 
@@ -69,7 +83,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: JSON.stringify(payload),
     });
     setStoredTokens(data.access_token, data.refresh_token);
+    setCachedUserProfile(data.user);
     setUser(data.user);
+    setSessionVersion((v) => v + 1);
     return data.user;
   };
 
@@ -90,11 +106,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const updateLocalUser = useCallback((patch: Partial<UserProfile>) => {
-    setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+    setUser((prev) => {
+      const next = prev ? { ...prev, ...patch } : prev;
+      if (next) setCachedUserProfile(next);
+      return next;
+    });
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout, refreshUser, updateLocalUser }}>
+    <AuthContext.Provider
+      value={{ user, sessionVersion, loading, login, register, logout, refreshUser, updateLocalUser }}
+    >
       {children}
     </AuthContext.Provider>
   );

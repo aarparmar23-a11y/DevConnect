@@ -2,11 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
+  Calendar,
   ChevronDown,
   FolderOpen,
   GitBranch,
   Hash,
-  KanbanSquare,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -30,6 +30,7 @@ import { PresenceStatus, ProjectInvitation } from '../../types';
 import { Avatar, Button, Input, Modal, PresenceDot, Textarea } from '../ui/Primitives';
 import { GlobalSearchModal } from '../GlobalSearchModal';
 import { NotificationBell } from '../NotificationBell';
+import { BrandLogo } from '../ui/BrandLogo';
 
 const SIDEBAR_STORAGE_KEY = 'devspace_sidebar_collapsed';
 
@@ -412,11 +413,11 @@ export function AppShell() {
                         <NavLink
                           to={`/app/projects/${p.id}/tasks`}
                           className={navLinkClass}
-                          title="Kanban Board"
-                          aria-label="Kanban Board"
+                          title="Notice Board"
+                          aria-label="Notice Board"
                         >
-                          <KanbanSquare className="w-3.5 h-3.5 shrink-0" />
-                          {!collapsed && <span>Kanban Board</span>}
+                          <Calendar className="w-3.5 h-3.5 shrink-0" />
+                          {!collapsed && <span>Notice Board</span>}
                         </NavLink>
                         <NavLink
                           to={`/app/projects/${p.id}/files`}
@@ -627,6 +628,13 @@ export function AppShell() {
             >
               {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
+            <Link
+              to="/app"
+              aria-label="DevSpace Home"
+              className="inline-flex items-center shrink-0 hover:opacity-90 transition-opacity"
+            >
+              <BrandLogo size={22} />
+            </Link>
             <div className="flex items-center gap-2 text-xs text-secondary truncate font-mono">
               <span className="font-semibold text-primary truncate">
                 {activeWorkspace?.name || 'DevSpace'}
