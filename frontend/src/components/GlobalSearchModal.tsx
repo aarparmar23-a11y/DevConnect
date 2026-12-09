@@ -68,7 +68,7 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search projects, tasks, messages, and files..."
             aria-label="Global workspace search"
-            className="w-full pl-9 pr-3 py-2 text-[13px] rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-primary placeholder:text-muted focus:outline-none"
+            className="w-full pl-9 pr-3 py-2 text-[13px] rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] text-primary placeholder:text-muted focus:outline-none"
           />
         </div>
 
@@ -97,7 +97,7 @@ export function GlobalSearchModal({ open, onClose }: { open: boolean; onClose: (
                 {sec.icon}
                 <span>{sec.label}</span>
               </div>
-              <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-[3px]">
+              <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
                 {sec.items.map((item) => (
                   <button
                     key={item.id}

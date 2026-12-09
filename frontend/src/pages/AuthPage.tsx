@@ -91,30 +91,30 @@ export function AuthPage({ initialMode = 'login' }: { initialMode?: Mode }) {
   };
 
   return (
-    <div className="min-h-[100dvh] surface-canvas flex flex-col justify-center items-center p-5">
-      <div className="w-full max-w-md space-y-4">
+    <div className="min-h-[100dvh] surface-canvas hero-grid-bg workspace-ambient-glow flex flex-col justify-center items-center p-5">
+      <div className="w-full max-w-md space-y-5">
         <div className="flex items-center justify-between">
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 text-xs font-mono text-secondary hover:text-primary"
+            className="inline-flex items-center gap-1.5 text-xs text-secondary hover:text-primary transition-colors"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            Index
+            Back to Home
           </Link>
           <Link to="/" className="flex items-center gap-2 font-semibold text-sm text-primary">
-            <BrandLogo size={24} />
-            OUTPOST
+            <BrandLogo size={22} />
+            <span>OUTPOST</span>
           </Link>
         </div>
 
-        <div className="surface-card rounded-[4px] p-6 space-y-5">
+        <div className="surface-card rounded-xl p-7 space-y-5 shadow-2xl">
           <div className="border-b border-[var(--border-subtle)] pb-4">
             <div className="kicker mb-1.5">
               {mode === 'login' && 'Authentication'}
               {mode === 'register' && 'Provision Account'}
               {mode === 'reset' && 'Credential Recovery'}
             </div>
-            <h1 className="font-display text-2xl font-normal text-primary tracking-tight">
+            <h1 className="text-2xl font-semibold text-primary tracking-tight">
               {mode === 'login' && 'Sign in to OUTPOST'}
               {mode === 'register' && 'Create developer account'}
               {mode === 'reset' && 'Reset password'}

@@ -80,8 +80,8 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
   };
 
   return (
-    <div className="min-h-[100dvh] surface-canvas flex items-center justify-center p-5">
-      <div className="surface-card rounded-[4px] p-6 max-w-md w-full space-y-5 text-center">
+    <div className="min-h-[100dvh] surface-canvas hero-grid-bg flex items-center justify-center p-5">
+      <div className="surface-card rounded-xl p-7 max-w-md w-full space-y-5 text-center shadow-2xl">
         <div className="flex justify-center">
           <BrandLogo size={42} />
         </div>

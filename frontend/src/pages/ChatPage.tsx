@@ -554,9 +554,9 @@ export function ChatPage() {
                     setActiveMode('channel');
                     setActiveId(ch.id);
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] text-[13px] cursor-pointer border-l-2 ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] cursor-pointer border ${
                     selected
-                      ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                      ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-primary font-medium'
                       : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                   }`}
                 >
@@ -590,9 +590,9 @@ export function ChatPage() {
                       setActiveMode('dm');
                       setActiveId(dm.id);
                     }}
-                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[3px] text-[13px] cursor-pointer border-l-2 ${
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg text-[13px] cursor-pointer border ${
                       selected
-                        ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                        ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-primary font-medium'
                         : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                     }`}
                   >

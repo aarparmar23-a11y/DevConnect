@@ -19,15 +19,15 @@ export function Button({
   ...rest
 }: ButtonProps) {
   const base =
-    'inline-flex items-center justify-center gap-2 font-medium rounded-[3px] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed select-none tracking-[-0.01em]';
+    'inline-flex items-center justify-center gap-2 font-medium rounded-lg transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed select-none tracking-[-0.01em]';
   const sizes = {
-    sm: 'text-xs px-2.5 py-1.5 min-h-[28px]',
-    md: 'text-[13px] px-3.5 py-1.5 min-h-[34px]',
-    lg: 'text-[13px] px-5 py-2.5 min-h-[40px]',
+    sm: 'text-xs px-3 py-1.5 min-h-[32px]',
+    md: 'text-[13px] px-4 py-2 min-h-[36px]',
+    lg: 'text-[13px] px-5 py-2.5 min-h-[42px]',
   };
   const variants = {
     primary:
-      'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] border border-transparent',
+      'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-text)] border border-transparent shadow-sm',
     secondary:
       'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-strong)]',
     ghost:
@@ -66,7 +66,7 @@ export function Input({ label, hint, error, id, className = '', ...rest }: Input
       {label && (
         <label
           htmlFor={inputId}
-          className="text-[11px] font-medium uppercase tracking-wider text-secondary font-mono"
+          className="text-xs font-medium text-secondary"
         >
           {label}
         </label>
@@ -80,10 +80,10 @@ export function Input({ label, hint, error, id, className = '', ...rest }: Input
         id={inputId}
         aria-describedby={error ? errId : hint ? hintId : undefined}
         aria-invalid={error ? true : undefined}
-        className={`w-full px-3 py-2 text-[13px] rounded-[3px] bg-[var(--bg-canvas)] border ${
+        className={`w-full px-3.5 py-2 text-[13px] rounded-lg bg-[var(--bg-canvas)] border ${
           error
             ? 'border-[var(--danger)]'
-            : 'border-[var(--border-subtle)] focus:border-[var(--accent)]'
+            : 'border-[var(--border-subtle)] focus:border-[var(--border-strong)]'
         } text-primary placeholder:text-muted transition-colors focus:outline-none ${className}`}
         {...rest}
       />
@@ -109,14 +109,14 @@ export function Textarea({ label, id, className = '', ...rest }: TextareaProps) 
       {label && (
         <label
           htmlFor={inputId}
-          className="text-[11px] font-medium uppercase tracking-wider text-secondary font-mono"
+          className="text-xs font-medium text-secondary"
         >
           {label}
         </label>
       )}
       <textarea
         id={inputId}
-        className={`w-full px-3 py-2 text-[13px] rounded-[3px] bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--accent)] text-primary placeholder:text-muted transition-colors focus:outline-none ${className}`}
+        className={`w-full px-3.5 py-2 text-[13px] rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] focus:border-[var(--border-strong)] text-primary placeholder:text-muted transition-colors focus:outline-none ${className}`}
         {...rest}
       />
     </div>
@@ -126,9 +126,11 @@ export function Textarea({ label, id, className = '', ...rest }: TextareaProps) 
 export function PresenceDot({
   presence,
   size = 'md',
+  glow = false,
 }: {
   presence: PresenceStatus | 'idle';
   size?: 'sm' | 'md';
+  glow?: boolean;
 }) {
   const normalized: PresenceStatus = presence === 'idle' ? 'away' : presence;
   const labels: Record<PresenceStatus, string> = {
@@ -145,16 +147,21 @@ export function PresenceDot({
     dnd: 'bg-[var(--danger)]',
     offline: 'bg-[var(--text-muted)]',
   };
-  const dims = size === 'sm' ? 'w-2 h-2' : 'w-2.5 h-2.5';
+  const dims = size === 'sm' ? 'w-1.5 h-1.5' : 'w-2 h-2';
+  const glowStyle =
+    glow && normalized === 'online'
+      ? { boxShadow: '0 0 8px rgba(34, 197, 94, 0.7)' }
+      : undefined;
 
   return (
     <span
       title={`Status: ${labels[normalized]}`}
       aria-label={`Status: ${labels[normalized]}`}
+      style={glowStyle}
       className={`${dims} rounded-full inline-flex items-center justify-center shrink-0 ${colors[normalized]}`}
     >
       {normalized === 'dnd' && (
-        <span className="w-1.5 h-[1.5px] bg-white rounded-full block" />
+        <span className="w-1 h-[1.5px] bg-white rounded-full block" />
       )}
     </span>
   );
@@ -211,12 +218,12 @@ export function Avatar({
         <img
           src={avatarUrl}
           alt={name}
-          className={`${sizes[size]} rounded-[3px] object-cover border border-[var(--border-subtle)]`}
+          className={`${sizes[size]} rounded-full object-cover border border-[var(--border-subtle)]`}
         />
       ) : (
         <div
           aria-hidden="true"
-          className={`${sizes[size]} rounded-[3px] bg-[var(--bg-elevated)] text-[var(--text-primary)] font-mono font-medium flex items-center justify-center border border-[var(--border-subtle)]`}
+          className={`${sizes[size]} rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)] font-medium flex items-center justify-center border border-[var(--border-subtle)]`}
         >
           {initials || '?'}
         </div>
@@ -247,13 +254,13 @@ export function Badge({
   const tones = {
     neutral: 'bg-[var(--bg-elevated)] text-secondary border-[var(--border-subtle)]',
     accent: 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]',
-    success: 'bg-transparent text-[var(--success)] border-[var(--border-subtle)]',
-    warning: 'bg-transparent text-[var(--warning)] border-[var(--border-subtle)]',
-    danger: 'bg-transparent text-[var(--danger)] border-[var(--border-subtle)]',
+    success: 'bg-emerald-500/10 text-[var(--success)] border-emerald-500/20',
+    warning: 'bg-amber-500/10 text-[var(--warning)] border-amber-500/20',
+    danger: 'bg-rose-500/10 text-[var(--danger)] border-rose-500/20',
   };
   return (
     <span
-      className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-[2px] border tracking-wide ${tones[tone]} ${className}`}
+      className={`inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-medium rounded-md border tracking-wide ${tones[tone]} ${className}`}
     >
       {children}
     </span>
@@ -298,7 +305,7 @@ export function Modal({
       }}
       className={`devspace-dialog ${wide ? 'wide' : ''}`}
     >
-      <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--border-subtle)]">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
         <h2 id={titleId} className="text-sm font-semibold tracking-tight text-primary">
           {title}
         </h2>
@@ -306,7 +313,7 @@ export function Modal({
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className="p-1 rounded-[3px] text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
+          className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -328,8 +335,8 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center text-center py-12 px-6 rounded-[3px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]">
-      <div className="w-10 h-10 rounded-[3px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-secondary mb-3">
+    <div className="flex flex-col items-center justify-center text-center py-12 px-6 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)]">
+      <div className="w-10 h-10 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-secondary mb-3">
         {icon}
       </div>
       <h3 className="text-sm font-semibold text-primary mb-1">{title}</h3>
@@ -341,11 +348,11 @@ export function EmptyState({
 
 export function SkeletonList({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="space-y-2" aria-busy="true" aria-label="Loading">
+    <div className="space-y-2.5" aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="h-12 rounded-[3px] bg-[var(--bg-elevated)] animate-pulse border border-[var(--border-subtle)]"
+          className="h-12 rounded-xl bg-[var(--bg-elevated)] animate-pulse border border-[var(--border-subtle)]"
         />
       ))}
     </div>

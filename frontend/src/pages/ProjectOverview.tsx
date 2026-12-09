@@ -472,12 +472,12 @@ export function ProjectOverview() {
   const selectedRole = roles.find((r) => r.id === selectedRoleId);
 
   return (
-    <div className="p-5 md:p-7 max-w-6xl mx-auto space-y-6">
+    <div className="px-6 sm:px-10 py-6 sm:py-8 max-w-6xl mx-auto space-y-6">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
         <div className="flex items-start gap-3">
           <div
-            className="w-9 h-9 rounded-[3px] flex items-center justify-center text-white font-mono font-semibold text-xs shrink-0 mt-0.5"
+            className="w-10 h-10 rounded-lg flex items-center justify-center text-white font-mono font-semibold text-xs shrink-0 mt-0.5"
             style={{ backgroundColor: project.color }}
           >
             {project.key}
@@ -534,14 +534,14 @@ export function ProjectOverview() {
         </div>
       </div>
 
-      {/* Exposed Hairline Module Matrix */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-l border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+      {/* Module Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <Link
           to={`/app/projects/${project.id}/chat`}
-          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
+          className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] transition-colors flex flex-col gap-2"
         >
           <div className="flex items-center justify-between text-muted">
-            <Hash className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <Hash className="w-4 h-4 text-primary" />
             <span className="text-[10px] font-mono tabular-nums">{project.channel_count} CH</span>
           </div>
           <div>
@@ -552,10 +552,10 @@ export function ProjectOverview() {
 
         <Link
           to={`/app/projects/${project.id}/tasks`}
-          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
+          className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] transition-colors flex flex-col gap-2"
         >
           <div className="flex items-center justify-between text-muted">
-            <Calendar className="w-3.5 h-3.5 text-primary" />
+            <Calendar className="w-4 h-4 text-primary" />
             <span className="text-[10px] font-mono tabular-nums">{project.task_count} ITEMS</span>
           </div>
           <div>
@@ -566,10 +566,10 @@ export function ProjectOverview() {
 
         <Link
           to={`/app/projects/${project.id}/files`}
-          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
+          className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] transition-colors flex flex-col gap-2"
         >
           <div className="flex items-center justify-between text-muted">
-            <FolderOpen className="w-3.5 h-3.5 text-primary" />
+            <FolderOpen className="w-4 h-4 text-primary" />
             <span className="text-[10px] font-mono">DRIVE</span>
           </div>
           <div>
@@ -580,10 +580,10 @@ export function ProjectOverview() {
 
         <Link
           to={`/app/projects/${project.id}/github`}
-          className="p-4 border-r border-b border-[var(--border-subtle)] hover:bg-[var(--bg-canvas)] transition-colors flex flex-col gap-2"
+          className="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] transition-colors flex flex-col gap-2"
         >
           <div className="flex items-center justify-between text-muted">
-            <GitBranch className="w-3.5 h-3.5 text-primary" />
+            <GitBranch className="w-4 h-4 text-primary" />
             <span className="text-[10px] font-mono">SYNC</span>
           </div>
           <div>
@@ -597,7 +597,7 @@ export function ProjectOverview() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* README */}
         <section className="lg:col-span-2 space-y-5">
-          <div className="surface-card rounded-[3px] p-5">
+          <div className="surface-card rounded-xl p-5">
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-[var(--border-subtle)]">
               <h2 className="kicker">README.md</h2>
               {canEditSettings && (
@@ -620,7 +620,7 @@ export function ProjectOverview() {
           </div>
 
           {/* Labels Quick Preview */}
-          <div className="surface-card rounded-[3px] p-5 space-y-3">
+          <div className="surface-card rounded-xl p-5 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 kicker">
                 <Tag className="w-3.5 h-3.5 text-[var(--accent)]" />
@@ -661,7 +661,7 @@ export function ProjectOverview() {
           </div>
 
           {/* AI Readiness Card */}
-          <div className="surface-card rounded-[3px] p-5 space-y-2.5">
+          <div className="surface-card rounded-xl p-5 space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-semibold text-primary">
                 <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />

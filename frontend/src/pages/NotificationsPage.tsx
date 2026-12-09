@@ -119,11 +119,11 @@ export function NotificationsPage() {
   );
 
   return (
-    <div className="p-5 md:p-7 max-w-4xl mx-auto space-y-5">
+    <div className="px-6 sm:px-10 py-6 sm:py-8 max-w-4xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
         <div>
           <div className="kicker mb-1">Inbox</div>
-          <h1 className="text-xl font-semibold tracking-tight text-primary">Notifications</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-primary">Notifications</h1>
           <p className="text-xs text-secondary mt-0.5">
             Real-time updates on mentions, replies, invitations, task changes, and file uploads.
           </p>
@@ -167,7 +167,7 @@ export function NotificationsPage() {
           {unreadItems.length > 0 && (
             <section className="space-y-2">
               <h2 className="kicker">Unread ({unreadItems.length})</h2>
-              <div className="surface-card rounded-[3px] overflow-hidden divide-y divide-[var(--border-subtle)]">
+              <div className="surface-card rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
                 {unreadItems.map(renderItem)}
               </div>
             </section>
@@ -175,7 +175,7 @@ export function NotificationsPage() {
           {!unreadOnly && readItems.length > 0 && (
             <section className="space-y-2">
               <h2 className="kicker">Earlier ({readItems.length})</h2>
-              <div className="surface-card rounded-[3px] overflow-hidden divide-y divide-[var(--border-subtle)]">
+              <div className="surface-card rounded-xl overflow-hidden divide-y divide-[var(--border-subtle)]">
                 {readItems.map(renderItem)}
               </div>
             </section>

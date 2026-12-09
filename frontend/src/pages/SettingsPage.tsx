@@ -156,17 +156,17 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="p-5 md:p-7 max-w-4xl mx-auto space-y-7">
+    <div className="px-6 sm:px-10 py-6 sm:py-8 max-w-4xl mx-auto space-y-7">
       <div className="pb-4 border-b border-[var(--border-subtle)]">
         <div className="kicker mb-1">Configuration</div>
-        <h1 className="text-xl font-semibold tracking-tight text-primary">Settings</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-primary">Settings</h1>
         <p className="text-xs text-secondary mt-0.5">
           Developer profile, appearance, workspace members, and integrations.
         </p>
       </div>
 
       {/* Appearance */}
-      <section className="surface-card rounded-[3px] p-5 space-y-3">
+      <section className="surface-card rounded-xl p-5 space-y-3">
         <h2 className="kicker">Appearance</h2>
         <p className="text-xs text-secondary">
           Choose how OUTPOST renders. System mode automatically matches your OS preference.
@@ -176,16 +176,16 @@ export function SettingsPage() {
             [
               ['system', `System (${resolvedTheme === 'dark' ? 'Dark' : 'Light'})`, Monitor],
               ['dark', 'Obsidian Dark', Moon],
-              ['light', 'Archival Paper', Sun],
+              ['light', 'Minimal Light', Sun],
             ] as [ThemeChoice, string, any][]
           ).map(([val, label, Icon]) => (
             <button
               key={val}
               type="button"
               onClick={() => setTheme(val)}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-[3px] border text-xs font-medium cursor-pointer transition-colors ${
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
                 theme === val
-                  ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary'
+                  ? 'bg-[var(--bg-active)] border-[var(--border-strong)] text-primary'
                   : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-secondary hover:text-primary'
               }`}
             >
@@ -197,7 +197,7 @@ export function SettingsPage() {
       </section>
 
       {/* Profile */}
-      <section className="surface-card rounded-[3px] p-5 space-y-4">
+      <section className="surface-card rounded-xl p-5 space-y-4">
         <h2 className="kicker">User Profile</h2>
         <form onSubmit={handleSaveProfile} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -243,7 +243,7 @@ export function SettingsPage() {
 
       {/* Workspace Settings & Members */}
       {activeWorkspace && (
-        <section className="surface-card rounded-[3px] p-5 space-y-5">
+        <section className="surface-card rounded-xl p-5 space-y-5">
           <div className="flex items-center justify-between">
             <h2 className="kicker">Workspace · {activeWorkspace.name}</h2>
             <Badge tone="accent" className="uppercase">
@@ -277,7 +277,7 @@ export function SettingsPage() {
           {/* Member Management */}
           <div className="space-y-3">
             <h3 className="kicker">Members ({members.length})</h3>
-            <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-[3px]">
+            <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
               {members.map((m) => (
                 <div
                   key={m.id}
@@ -380,7 +380,7 @@ export function SettingsPage() {
       )}
 
       {/* AI-Ready Module Status */}
-      <section className="surface-card rounded-[3px] p-5 space-y-2.5">
+      <section className="surface-card rounded-xl p-5 space-y-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-xs font-semibold text-primary flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />

@@ -14,13 +14,12 @@ export function BrandLogo({ size = 24, className = '' }: BrandLogoProps) {
       height={size}
       fill="none"
       aria-hidden="true"
-      className={`shrink-0 rounded-[3px] border border-[var(--border-subtle)] ${className}`}
+      className={`shrink-0 text-primary ${className}`}
     >
-      <rect width="100" height="100" fill="#000000" />
-      <path d="M32.8 19.5H42V23.6H36.9V40.2H42V44.3H32.8V19.5Z" fill="#FFFFFF" />
-      <path d="M58.1 19.5H67.3V44.3H58.1V40.2H63.2V23.6H58.1V19.5Z" fill="#FFFFFF" />
-      <path d="M42.85 44.8H48.3L33.7 76.5H28.2L42.85 44.8Z" fill="#FFFFFF" />
-      <path d="M51.8 44.8H57.25L71.9 76.5H66.4L51.8 44.8Z" fill="#FFFFFF" />
+      <path d="M29 14H42V20H35V41H42V47H29V14Z" fill="currentColor" />
+      <path d="M58 14H71V47H58V41H65V20H58V14Z" fill="currentColor" />
+      <path d="M42.5 48H50L31.5 86H24L42.5 48Z" fill="currentColor" />
+      <path d="M50 48H57.5L76 86H68.5L50 48Z" fill="currentColor" />
     </svg>
   );
 }

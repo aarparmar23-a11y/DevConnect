@@ -22,7 +22,7 @@ function readStoredChoice(): ThemeChoice {
   } catch {
     // ignore storage errors
   }
-  return 'system';
+  return 'dark';
 }
 
 function applyMeta(choice: ThemeChoice) {

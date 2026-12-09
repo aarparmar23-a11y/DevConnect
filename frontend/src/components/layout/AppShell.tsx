@@ -7,7 +7,7 @@ import {
   FolderOpen,
   GitBranch,
   Hash,
-  LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
   Moon,
@@ -18,6 +18,7 @@ import {
   Settings,
   Sun,
   Terminal,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
@@ -187,47 +188,60 @@ export function AppShell() {
     const collapsed = isMobileDrawer ? false : sidebarCollapsed;
 
     const navLinkClass = ({ isActive }: { isActive: boolean }) =>
-      `flex items-center ${collapsed ? 'justify-center px-2' : 'gap-2.5 px-2.5'} py-1.5 rounded-[3px] text-[13px] transition-colors border-l-2 ${
+      `flex items-center ${
+        collapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+      } py-2 rounded-lg text-[13px] transition-colors border ${
         isActive
-          ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+          ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-primary font-medium'
           : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
       }`;
 
+    const currentPresence = wsConnected
+      ? getUserPresence(user?.id, user?.presence_status)
+      : 'offline';
+
     return (
       <div className="flex flex-col h-full bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none overflow-hidden">
-        {/* Workspace Switcher + Collapse Toggle */}
+        {/* Top Brand + Workspace Switcher */}
         <div
-          className={`px-2.5 py-2 border-b border-[var(--border-subtle)] relative flex items-center ${
-            collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-1'
+          className={`px-3 pt-4 pb-3 relative flex items-center ${
+            collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => setWsDropdownOpen((v) => !v)}
-            aria-expanded={wsDropdownOpen}
-            title={activeWorkspace?.name || 'Switch workspace'}
-            aria-label="Switch workspace"
-            className={`flex items-center ${
-              collapsed ? 'justify-center p-1.5' : 'justify-between gap-2 px-2 py-1.5 flex-1 min-w-0'
-            } rounded-[3px] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer`}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-6 h-6 rounded-[2px] bg-[var(--text-primary)] text-[var(--bg-canvas)] flex items-center justify-center text-[11px] font-mono font-semibold shrink-0">
-                {(activeWorkspace?.name || 'D')[0].toUpperCase()}
-              </div>
-              {!collapsed && (
-                <div className="text-left min-w-0">
-                  <div className="text-[13px] font-semibold text-primary truncate leading-tight">
-                    {activeWorkspace?.name || 'Select Workspace'}
+          <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-3 min-w-0 flex-1'}`}>
+            <Link
+              to="/app"
+              aria-label="OUTPOST Home"
+              className="shrink-0 hover:opacity-85 transition-opacity"
+            >
+              <BrandLogo size={24} />
+            </Link>
+
+            {!collapsed && (
+              <button
+                type="button"
+                onClick={() => setWsDropdownOpen((v) => !v)}
+                aria-expanded={wsDropdownOpen}
+                title={activeWorkspace?.name || 'Switch workspace'}
+                aria-label="Switch workspace"
+                className="flex items-center justify-between gap-1.5 min-w-0 flex-1 px-1.5 py-1 rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer text-left"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-medium text-primary truncate leading-tight">
+                      {activeWorkspace?.name || 'Select Workspace'}
+                    </span>
+                    <ChevronDown className="w-3 h-3 text-muted shrink-0" />
                   </div>
-                  <div className="text-[10px] font-mono text-muted truncate uppercase tracking-wider">
-                    {activeWorkspace?.current_user_role || 'member'} · {activeWorkspace?.member_count || 0} mbr
+                  <div className="text-[11px] text-muted truncate mt-0.5">
+                    {activeWorkspace?.description
+                      ? activeWorkspace.description
+                      : 'Personal workspace'}
                   </div>
                 </div>
-              )}
-            </div>
-            {!collapsed && <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" />}
-          </button>
+              </button>
+            )}
+          </div>
 
           {!isMobileDrawer ? (
             <button
@@ -236,7 +250,7 @@ export function AppShell() {
               aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               aria-expanded={!collapsed}
               title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className="p-1.5 rounded-[3px] text-secondary hover:text-primary hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+              className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
             >
               {collapsed ? (
                 <PanelLeftOpen className="w-3.5 h-3.5" />
@@ -249,7 +263,7 @@ export function AppShell() {
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label="Close navigation menu"
-              className="p-1.5 rounded-[3px] text-secondary hover:text-primary hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
+              className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-[var(--bg-hover)] transition-colors cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>
@@ -258,10 +272,10 @@ export function AppShell() {
           {wsDropdownOpen && (
             <div
               className={`absolute ${
-                collapsed ? 'left-14 top-2 w-56' : 'left-2.5 right-2.5 top-13'
-              } z-50 rounded-[4px] surface-elevated border-[var(--border-strong)] p-1.5 space-y-0.5`}
+                collapsed ? 'left-14 top-3 w-60' : 'left-3 right-3 top-16'
+              } z-50 rounded-xl surface-elevated border border-[var(--border-strong)] shadow-2xl p-1.5 space-y-0.5`}
             >
-              <div className="px-2 py-1 kicker">Workspaces</div>
+              <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted">Workspaces</div>
               {workspaces.map((ws) => (
                 <button
                   key={ws.id}
@@ -271,7 +285,7 @@ export function AppShell() {
                     setWsDropdownOpen(false);
                     navigate('/app');
                   }}
-                  className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-[2px] text-xs text-left cursor-pointer ${
+                  className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs text-left cursor-pointer transition-colors ${
                     ws.id === activeWorkspace?.id
                       ? 'bg-[var(--bg-active)] text-primary font-medium'
                       : 'hover:bg-[var(--bg-hover)] text-secondary'
@@ -279,7 +293,7 @@ export function AppShell() {
                 >
                   <span
                     className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                      ws.id === activeWorkspace?.id ? 'bg-[var(--accent)]' : 'bg-[var(--text-muted)]'
+                      ws.id === activeWorkspace?.id ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'
                     }`}
                   />
                   <span className="truncate flex-1">{ws.name}</span>
@@ -292,7 +306,7 @@ export function AppShell() {
                     setWsDropdownOpen(false);
                     setNewWsOpen(true);
                   }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-[2px] text-xs font-medium text-[var(--accent)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Create workspace
@@ -303,10 +317,10 @@ export function AppShell() {
         </div>
 
         {/* Primary Nav */}
-        <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto p-2.5 space-y-5 scroll-region">
-          <div className="space-y-0.5">
+        <nav aria-label="Workspace navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-6 scroll-region">
+          <div className="space-y-1">
             <NavLink to="/app" end className={navLinkClass} title="Overview" aria-label="Overview">
-              <LayoutDashboard className="w-3.5 h-3.5 shrink-0" />
+              <LayoutGrid className="w-4 h-4 shrink-0" />
               {!collapsed && <span className="truncate">Overview</span>}
             </NavLink>
             <NavLink
@@ -315,7 +329,7 @@ export function AppShell() {
               title="Notifications"
               aria-label="Notifications"
             >
-              <Bell className="w-3.5 h-3.5 shrink-0" />
+              <Bell className="w-4 h-4 shrink-0" />
               {!collapsed && <span className="truncate">Notifications</span>}
             </NavLink>
             <NavLink
@@ -324,61 +338,65 @@ export function AppShell() {
               title="Settings & Team"
               aria-label="Settings & Team"
             >
-              <Settings className="w-3.5 h-3.5 shrink-0" />
-              {!collapsed && <span className="truncate">Settings & Team</span>}
+              <Users className="w-4 h-4 shrink-0" />
+              {!collapsed && <span className="truncate">Settings &amp; Team</span>}
             </NavLink>
           </div>
 
           {/* Projects List */}
-          <div>
+          <div className="pt-2 border-t border-[var(--border-subtle)]">
             <div
               className={`flex items-center ${
                 collapsed ? 'justify-center' : 'justify-between px-2'
-              } mb-1.5`}
+              } mb-2 pt-2`}
             >
-              {!collapsed && <span className="kicker">Projects</span>}
+              {!collapsed && <span className="text-xs font-medium text-muted">Projects</span>}
               <button
                 type="button"
                 onClick={() => setNewProjOpen(true)}
                 aria-label="Create project"
                 title="Create project"
-                className="p-1 rounded-[2px] hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
+                className="p-1 rounded-md hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="space-y-0.5">
+            <div className="space-y-1">
               {projects.length === 0 && !collapsed && (
                 <p className="px-2.5 py-2 text-xs text-muted">No projects yet</p>
               )}
               {projects.map((p) => {
                 const isCurrent = p.id === activeProjectId;
                 return (
-                  <div key={p.id} className="space-y-0.5">
+                  <div key={p.id} className="space-y-1">
                     <Link
                       to={`/app/projects/${p.id}`}
                       title={`${p.name} (${p.key})`}
                       aria-label={p.name}
                       className={`flex items-center ${
-                        collapsed ? 'justify-center px-1.5' : 'gap-2 px-2.5'
-                      } py-1.5 rounded-[3px] text-[13px] transition-colors border-l-2 ${
+                        collapsed ? 'justify-center px-1.5' : 'gap-2.5 px-2.5'
+                      } py-2 rounded-lg text-[13px] transition-colors border ${
                         isCurrent
-                          ? 'bg-[var(--bg-active)] border-[var(--accent)] text-primary font-medium'
+                          ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-primary font-medium'
                           : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
                       }`}
                     >
                       <span
                         className={`${
-                          collapsed ? 'w-5 h-5 text-[9px] font-mono font-bold text-white flex items-center justify-center rounded-[2px]' : 'w-1.5 h-1.5 rounded-[1px]'
+                          collapsed
+                            ? 'w-6 h-6 text-[9px] font-mono font-bold text-white flex items-center justify-center rounded-md'
+                            : 'w-1.5 h-1.5 rounded-full'
                         } shrink-0`}
-                        style={{ backgroundColor: p.color }}
+                        style={{ backgroundColor: p.color || '#a1a1aa' }}
                       >
                         {collapsed ? p.key.slice(0, 2) : null}
                       </span>
                       {!collapsed && (
                         <>
                           <span className="truncate flex-1">{p.name}</span>
-                          <span className="text-[10px] font-mono text-muted">{p.key}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted">
+                            {p.key}
+                          </span>
                         </>
                       )}
                     </Link>
@@ -387,8 +405,8 @@ export function AppShell() {
                       <div
                         className={
                           collapsed
-                            ? 'pt-1 space-y-0.5 border-t border-[var(--border-subtle)] mt-1'
-                            : 'pl-5 pr-1 py-0.5 space-y-0.5 border-l border-[var(--border-subtle)] ml-3.5'
+                            ? 'pt-1 space-y-1 border-t border-[var(--border-subtle)] mt-1'
+                            : 'pl-4 pr-1 py-0.5 space-y-0.5 border-l border-[var(--border-subtle)] ml-3.5'
                         }
                       >
                         <NavLink
@@ -408,7 +426,7 @@ export function AppShell() {
                           aria-label="Project Chat"
                         >
                           <Hash className="w-3.5 h-3.5 shrink-0" />
-                          {!collapsed && <span>Chat & DMs</span>}
+                          {!collapsed && <span>Chat &amp; DMs</span>}
                         </NavLink>
                         <NavLink
                           to={`/app/projects/${p.id}/tasks`}
@@ -446,15 +464,15 @@ export function AppShell() {
           </div>
 
           {(pendingInvites.length > 0 || pendingProjectInvites.length > 0) && !collapsed && (
-            <div className="p-2.5 rounded-[3px] bg-[var(--accent-soft)] border border-[var(--accent-border)] space-y-1.5">
+            <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] space-y-2">
               {pendingInvites.length > 0 && (
                 <div>
-                  <div className="text-xs font-semibold text-primary">
+                  <div className="text-xs font-medium text-primary">
                     {pendingInvites.length} Workspace Invite{pendingInvites.length > 1 ? 's' : ''}
                   </div>
                   <Link
                     to={`/invite/${pendingInvites[0].token}`}
-                    className="text-[11px] font-mono text-[var(--accent)] hover:underline font-medium"
+                    className="text-[11px] text-secondary hover:text-primary hover:underline"
                   >
                     Review workspace invite →
                   </Link>
@@ -462,12 +480,12 @@ export function AppShell() {
               )}
               {pendingProjectInvites.length > 0 && (
                 <div>
-                  <div className="text-xs font-semibold text-primary">
+                  <div className="text-xs font-medium text-primary">
                     {pendingProjectInvites.length} Project Invite{pendingProjectInvites.length > 1 ? 's' : ''}
                   </div>
                   <Link
                     to={`/project-invite/${pendingProjectInvites[0].token}`}
-                    className="text-[11px] font-mono text-[var(--accent)] hover:underline font-medium"
+                    className="text-[11px] text-secondary hover:text-primary hover:underline"
                   >
                     Join {pendingProjectInvites[0].project_name || 'project'} →
                   </Link>
@@ -479,7 +497,7 @@ export function AppShell() {
 
         {/* Current User Footer + Presence Status Selector */}
         <div
-          className={`relative p-2.5 border-t border-[var(--border-subtle)] flex items-center ${
+          className={`relative px-3 py-3 border-t border-[var(--border-subtle)] flex items-center ${
             collapsed ? 'flex-col gap-2' : 'justify-between gap-2'
           }`}
         >
@@ -488,10 +506,10 @@ export function AppShell() {
               role="menu"
               aria-label="Set presence status"
               className={`absolute bottom-full mb-2 ${
-                collapsed ? 'left-2' : 'left-2.5 right-2.5'
-              } w-56 surface-elevated border border-[var(--border-strong)] rounded-[4px] shadow-2xl p-1.5 z-50 space-y-0.5`}
+                collapsed ? 'left-2' : 'left-3 right-3'
+              } w-56 surface-elevated border border-[var(--border-strong)] rounded-xl shadow-2xl p-1.5 z-50 space-y-0.5`}
             >
-              <div className="px-2.5 py-1 kicker">Set Status</div>
+              <div className="px-2.5 py-1 text-[11px] font-medium text-muted">Set Status</div>
               {(
                 [
                   { id: 'online', label: 'Online', desc: 'Active & available' },
@@ -517,7 +535,7 @@ export function AppShell() {
                         pushToast(err.message || 'Failed to update status', 'error');
                       }
                     }}
-                    className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[2px] text-left text-xs transition-colors cursor-pointer ${
+                    className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left text-xs transition-colors cursor-pointer ${
                       selected
                         ? 'bg-[var(--bg-active)] text-primary'
                         : 'text-secondary hover:bg-[var(--bg-hover)] hover:text-primary'
@@ -535,11 +553,22 @@ export function AppShell() {
               <Link
                 to="/app/settings"
                 onClick={() => setPresenceMenuOpen(false)}
-                className="flex items-center gap-2 px-2.5 py-1.5 rounded-[2px] text-xs text-secondary hover:bg-[var(--bg-hover)] hover:text-primary"
+                className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-secondary hover:bg-[var(--bg-hover)] hover:text-primary"
               >
                 <Settings className="w-3.5 h-3.5" />
-                Profile & Preferences
+                Profile &amp; Preferences
               </Link>
+              <button
+                type="button"
+                onClick={() => {
+                  setPresenceMenuOpen(false);
+                  logout();
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[var(--danger)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sign out
+              </button>
             </div>
           )}
 
@@ -549,35 +578,34 @@ export function AppShell() {
             title={`${user?.full_name} (@${user?.username}) — Click to change status`}
             className={`flex items-center gap-2.5 min-w-0 ${
               collapsed ? 'justify-center' : 'flex-1 text-left'
-            } p-1 rounded-[3px] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer`}
+            } p-1.5 rounded-lg hover:bg-[var(--bg-hover)] transition-colors cursor-pointer`}
           >
             <Avatar
               name={user?.full_name || 'User'}
               avatarUrl={user?.avatar_url}
               size="sm"
-              presence={wsConnected ? getUserPresence(user?.id, user?.presence_status) : 'offline'}
             />
             {!collapsed && (
               <div className="min-w-0">
-                <div className="text-xs font-medium text-primary truncate">{user?.full_name}</div>
-                <div className="text-[10px] font-mono text-muted truncate capitalize">
-                  {getUserPresence(user?.id, user?.presence_status) === 'dnd'
-                    ? 'Do Not Disturb'
-                    : getUserPresence(user?.id, user?.presence_status)}{' '}
-                  · @{user?.username}
+                <div className="text-[13px] font-medium text-primary truncate">{user?.full_name}</div>
+                <div className="flex items-center gap-1.5 text-[11px] text-muted truncate capitalize">
+                  <PresenceDot presence={currentPresence} size="sm" glow />
+                  <span>{currentPresence === 'dnd' ? 'Do Not Disturb' : currentPresence}</span>
                 </div>
               </div>
             )}
           </button>
-          <button
-            type="button"
-            onClick={logout}
-            aria-label="Sign out"
-            title="Sign out"
-            className="p-1.5 rounded-[3px] text-muted hover:text-[var(--danger)] hover:bg-[var(--bg-hover)] cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-          </button>
+
+          {!collapsed && (
+            <Link
+              to="/app/settings"
+              aria-label="Settings"
+              title="Settings"
+              className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-[var(--bg-hover)] transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+            </Link>
+          )}
         </div>
       </div>
     );
@@ -616,78 +644,79 @@ export function AppShell() {
       </div>
 
       {/* Main Column */}
-      <div className="flex-1 flex flex-col min-w-0 h-full">
+      <div className="flex-1 flex flex-col min-w-0 h-full workspace-ambient-glow">
         {/* Top Bar */}
-        <header className="h-12 shrink-0 px-4 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] flex items-center justify-between gap-3">
+        <header className="h-14 shrink-0 px-4 sm:px-6 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen((v) => !v)}
               aria-label="Toggle navigation menu"
-              className="md:hidden p-1.5 rounded-[3px] hover:bg-[var(--bg-hover)] text-secondary cursor-pointer"
+              className="md:hidden p-1.5 rounded-lg hover:bg-[var(--bg-hover)] text-secondary cursor-pointer"
             >
               {mobileNavOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
             </button>
-            <Link
-              to="/app"
-              aria-label="OUTPOST Home"
-              className="inline-flex items-center shrink-0 hover:opacity-90 transition-opacity"
-            >
-              <BrandLogo size={22} />
-            </Link>
-            <div className="flex items-center gap-2 text-xs text-secondary truncate font-mono">
-              <span className="font-semibold text-primary truncate">
-                {activeWorkspace?.name || 'OUTPOST'}
-              </span>
-              {activeProject && (
-                <>
-                  <span className="text-muted">/</span>
-                  <span className="text-primary truncate">{activeProject.name}</span>
-                  <span className="hidden sm:inline text-[10px] text-muted">
-                    [{activeProject.key}]
-                  </span>
-                </>
-              )}
-            </div>
+
+            {activeProject && (
+              <div className="flex items-center gap-2 text-xs text-secondary truncate">
+                <Link to="/app" className="hover:text-primary transition-colors truncate">
+                  {activeWorkspace?.name || 'Workspace'}
+                </Link>
+                <span className="text-muted">/</span>
+                <span className="text-primary font-medium truncate">{activeProject.name}</span>
+                <span className="hidden sm:inline text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted">
+                  {activeProject.key}
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-2.5">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2 px-2.5 py-1 rounded-[3px] bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-secondary cursor-pointer"
+              className="flex items-center justify-between gap-4 sm:w-52 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-muted transition-colors cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Search</span>
-              <kbd className="hidden lg:inline text-[10px] px-1 py-0.2 rounded-[2px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted">
-                ⌘K
+              <span className="flex items-center gap-2">
+                <Search className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Search...</span>
+              </span>
+              <kbd className="hidden lg:inline text-[10px] font-mono text-muted">
+                ⌘ K
               </kbd>
             </button>
-
-            <span
-              title={wsConnected ? 'Real-time WebSocket connected' : 'Reconnecting WebSocket...'}
-              className={`hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-[3px] text-[10px] font-mono uppercase tracking-wider border border-[var(--border-subtle)] ${
-                wsConnected ? 'text-[var(--success)]' : 'text-[var(--warning)]'
-              }`}
-            >
-              <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  wsConnected ? 'bg-[var(--success)]' : 'bg-[var(--warning)] animate-pulse'
-                }`}
-              />
-              {wsConnected ? 'Live' : 'Sync'}
-            </span>
 
             <button
               type="button"
               onClick={toggleQuick}
               aria-label={`Switch to ${resolvedTheme === 'dark' ? 'light' : 'dark'} theme`}
-              className="inline-flex items-center justify-center w-8 h-8 rounded-[3px] hover:bg-[var(--bg-hover)] text-secondary hover:text-primary cursor-pointer"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg hover:bg-[var(--bg-hover)] text-secondary hover:text-primary transition-colors cursor-pointer"
             >
-              {resolvedTheme === 'dark' ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+              {resolvedTheme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
 
+            <span
+              title={wsConnected ? 'Real-time WebSocket connected' : 'Reconnecting WebSocket...'}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 text-xs text-secondary"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  wsConnected ? 'bg-[var(--success)]' : 'bg-[var(--warning)] animate-pulse'
+                }`}
+                style={wsConnected ? { boxShadow: '0 0 8px rgba(34, 197, 94, 0.7)' } : undefined}
+              />
+              {wsConnected ? 'Live' : 'Sync'}
+            </span>
+
             <NotificationBell />
+
+            <Link
+              to="/app/settings"
+              title={user?.full_name || 'Account'}
+              className="shrink-0 hover:opacity-90 transition-opacity"
+            >
+              <Avatar name={user?.full_name || 'U'} avatarUrl={user?.avatar_url} size="sm" />
+            </Link>
           </div>
         </header>
 
