@@ -92,21 +92,7 @@ export function LandingPage() {
         }
       );
 
-      // Continuous luminous white glow sweeping from start (left) to end (right) along the curved horizon rim
-      gsap.fromTo(
-        '.horizon-sweep',
-        { xPercent: -52, y: 34, scaleX: 0.85, opacity: 0 },
-        {
-          keyframes: [
-            { xPercent: -32, y: 14, scaleX: 1.05, opacity: 0.85, duration: 1.0, ease: 'sine.in' },
-            { xPercent: 0, y: -6, scaleX: 1.28, opacity: 1, duration: 1.3, ease: 'sine.inOut' },
-            { xPercent: 32, y: 14, scaleX: 1.05, opacity: 0.85, duration: 1.0, ease: 'sine.out' },
-            { xPercent: 52, y: 34, scaleX: 0.85, opacity: 0, duration: 0.8, ease: 'sine.in' },
-          ],
-          repeat: -1,
-          repeatDelay: 0.35,
-        }
-      );
+      // Subtle breathing on the horizon arc (moving sweep removed)
 
       // Subtle atmospheric spotlight drift behind the hero grid
       gsap.fromTo(
@@ -286,37 +272,26 @@ export function LandingPage() {
 
           {/* Glowing Planetary Horizon Backdrop + Dashboard Preview Window */}
           <div className="relative mt-8 sm:mt-10 pt-48 sm:pt-64 max-w-6xl mx-auto px-4 sm:px-6">
-            {/* Horizon image glow + sweeping white shimmer positioned clearly above the dashboard block */}
+            {/* Horizon image glow positioned clearly above the dashboard block */}
             <div
               aria-hidden="true"
               className="hero-horizon pointer-events-none absolute -top-10 sm:-top-14 left-1/2 -translate-x-1/2 w-[135%] max-w-[1440px] h-[300px] sm:h-[400px] select-none overflow-hidden"
             >
               {resolvedTheme === 'dark' ? (
-                <>
-                  <img
-                    src="/horizon-glow.jpg"
-                    alt=""
-                    className="horizon-img w-full h-full object-cover object-center brightness-125 mix-blend-screen will-change-transform"
-                    style={{
-                      maskImage:
-                        'radial-gradient(ellipse 88% 82% at 50% 52%, black 45%, transparent 95%)',
-                      WebkitMaskImage:
-                        'radial-gradient(ellipse 88% 82% at 50% 52%, black 45%, transparent 95%)',
-                    }}
-                  />
-                  {/* Sweeping crisp white glow traveling left-to-right across the arc */}
-                  <div
-                    className="horizon-sweep absolute inset-0 mix-blend-screen pointer-events-none will-change-transform"
-                    style={{
-                      background:
-                        'radial-gradient(ellipse 26% 12% at 50% 53%, rgba(255, 255, 255, 0.85), rgba(235, 245, 255, 0.36) 44%, transparent 72%)',
-                      filter: 'blur(14px)',
-                    }}
-                  />
-                </>
+                <img
+                  src="/horizon-glow.jpg"
+                  alt=""
+                  className="horizon-img w-full h-full object-cover object-center brightness-125 mix-blend-screen will-change-transform"
+                  style={{
+                    maskImage:
+                      'radial-gradient(ellipse 88% 82% at 50% 52%, black 45%, transparent 95%)',
+                    WebkitMaskImage:
+                      'radial-gradient(ellipse 88% 82% at 50% 52%, black 45%, transparent 95%)',
+                  }}
+                />
               ) : (
                 <div
-                  className="horizon-sweep w-full h-full will-change-transform"
+                  className="w-full h-full"
                   style={{
                     background:
                       'radial-gradient(ellipse 55% 40% at 50% 68%, rgba(0, 0, 0, 0.09), transparent 72%)',
