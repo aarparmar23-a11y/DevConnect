@@ -285,11 +285,11 @@ export function LandingPage() {
           </div>
 
           {/* Glowing Planetary Horizon Backdrop + Dashboard Preview Window */}
-          <div className="relative mt-20 sm:mt-28 max-w-6xl mx-auto px-4 sm:px-6">
-            {/* Horizon image glow + dynamic light sweep spanning behind the dashboard top edge */}
+          <div className="relative mt-8 sm:mt-10 pt-36 sm:pt-48 max-w-6xl mx-auto px-4 sm:px-6">
+            {/* Horizon image glow + dynamic light sweep positioned cleanly above the dashboard top edge */}
             <div
               aria-hidden="true"
-              className="hero-horizon pointer-events-none absolute -top-36 sm:-top-48 left-1/2 -translate-x-1/2 w-[135%] max-w-[1440px] h-[360px] sm:h-[440px] select-none overflow-hidden"
+              className="hero-horizon pointer-events-none absolute -top-8 sm:-top-10 left-1/2 -translate-x-1/2 w-[135%] max-w-[1440px] h-[280px] sm:h-[380px] select-none overflow-hidden"
             >
               {resolvedTheme === 'dark' ? (
                 <>
