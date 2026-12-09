@@ -30,16 +30,29 @@ const REFRESH_KEY = 'devspace_refresh_token';
 const CACHED_USER_KEY = 'devspace_cached_user';
 
 export function getStoredAccessToken(): string | null {
-  return localStorage.getItem(ACCESS_KEY);
+  return localStorage.getItem(ACCESS_KEY) || sessionStorage.getItem(ACCESS_KEY);
 }
 
 export function getStoredRefreshToken(): string | null {
-  return localStorage.getItem(REFRESH_KEY);
+  return localStorage.getItem(REFRESH_KEY) || sessionStorage.getItem(REFRESH_KEY);
 }
 
-export function setStoredTokens(access: string, refresh: string) {
-  localStorage.setItem(ACCESS_KEY, access);
-  localStorage.setItem(REFRESH_KEY, refresh);
+export function isSessionPersistent(): boolean {
+  return Boolean(localStorage.getItem(REFRESH_KEY) || localStorage.getItem(ACCESS_KEY));
+}
+
+export function setStoredTokens(access: string, refresh: string, persist = true) {
+  if (persist) {
+    localStorage.setItem(ACCESS_KEY, access);
+    localStorage.setItem(REFRESH_KEY, refresh);
+    sessionStorage.removeItem(ACCESS_KEY);
+    sessionStorage.removeItem(REFRESH_KEY);
+  } else {
+    sessionStorage.setItem(ACCESS_KEY, access);
+    sessionStorage.setItem(REFRESH_KEY, refresh);
+    localStorage.removeItem(ACCESS_KEY);
+    localStorage.removeItem(REFRESH_KEY);
+  }
   clearApiCache();
 }
 
@@ -47,6 +60,8 @@ export function clearStoredTokens() {
   localStorage.removeItem(ACCESS_KEY);
   localStorage.removeItem(REFRESH_KEY);
   try {
+    sessionStorage.removeItem(ACCESS_KEY);
+    sessionStorage.removeItem(REFRESH_KEY);
     sessionStorage.removeItem(CACHED_USER_KEY);
   } catch {
     // ignore
@@ -142,7 +157,7 @@ async function tryRefreshToken(failedAccessToken: string | null): Promise<string
         return null;
       }
       const data = await resp.json();
-      setStoredTokens(data.access_token, data.refresh_token);
+      setStoredTokens(data.access_token, data.refresh_token, isSessionPersistent());
       return data.access_token as string;
     } catch {
       return null;

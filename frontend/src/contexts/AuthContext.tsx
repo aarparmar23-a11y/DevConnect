@@ -14,7 +14,7 @@ interface AuthContextValue {
   user: UserProfile | null;
   sessionVersion: number;
   loading: boolean;
-  login: (email: string, password: string) => Promise<UserProfile>;
+  login: (email: string, password: string, options?: { rememberMe?: boolean }) => Promise<UserProfile>;
   register: (data: { email: string; username: string; full_name: string; password: string }) => Promise<UserProfile>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -58,13 +58,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     refreshUser();
   }, [refreshUser]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string, options?: { rememberMe?: boolean }) => {
     const data = await apiFetch<TokenPair>('/auth/login', {
       method: 'POST',
       skipAuth: true,
       body: JSON.stringify({ email, password }),
     });
-    setStoredTokens(data.access_token, data.refresh_token);
+    const rememberMe = options?.rememberMe ?? true;
+    setStoredTokens(data.access_token, data.refresh_token, rememberMe);
     setCachedUserProfile(data.user);
     setUser(data.user);
     setSessionVersion((v) => v + 1);
