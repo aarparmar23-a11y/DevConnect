@@ -102,18 +102,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const logout = async () => {
     const refresh = getStoredRefreshToken();
+    clearStoredTokens();
+    localStorage.removeItem('devspace_active_workspace_id');
+    setUser(null);
+    setSessionVersion((v) => v + 1);
     if (refresh) {
       try {
         await apiFetch('/auth/logout', {
           method: 'POST',
+          skipAuth: true,
           body: JSON.stringify({ refresh_token: refresh }),
         });
       } catch {
         // ignore network errors on logout
       }
     }
-    clearStoredTokens();
-    setUser(null);
   };
 
   const updateLocalUser = useCallback((patch: Partial<UserProfile>) => {

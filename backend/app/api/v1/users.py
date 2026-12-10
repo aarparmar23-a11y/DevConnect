@@ -391,43 +391,17 @@ def get_user_profile_by_username(
         created_at=target.created_at,
     )
 
-    # Workspaces visible to viewer & shared with target
-    viewer_ws_members = (
-        db.query(WorkspaceMember)
-        .filter(WorkspaceMember.user_id == current_user.id)
-        .all()
-    )
-    viewer_ws_map = {m.workspace_id: m for m in viewer_ws_members}
-
-    if is_self:
-        shared_ws_ids = list(viewer_ws_map.keys())
-        target_ws_map = viewer_ws_map
-    else:
-        target_ws_members = (
-            db.query(WorkspaceMember)
-            .filter(
-                WorkspaceMember.user_id == target.id,
-                WorkspaceMember.workspace_id.in_(list(viewer_ws_map.keys()) or ["__none__"]),
-            )
-            .all()
-        )
-        target_ws_map = {m.workspace_id: m for m in target_ws_members}
-        shared_ws_ids = [m.workspace_id for m in target_ws_members]
-
+    # Private workspaces: visible ONLY to self (never expose private workspaces to other users)
     workspaces_out: List[ProfileWorkspaceOut] = []
-    ws_name_map: Dict[str, str] = {}
-    ws_obj_map: Dict[str, Workspace] = {}
-    if shared_ws_ids:
-        ws_rows = (
+    current_ws: Optional[ProfileWorkspaceOut] = None
+    if is_self:
+        own_ws_rows = (
             db.query(Workspace)
-            .filter(Workspace.id.in_(shared_ws_ids))
+            .filter(Workspace.owner_id == current_user.id)
             .order_by(Workspace.created_at.asc())
             .all()
         )
-        for ws in ws_rows:
-            ws_name_map[ws.id] = ws.name
-            ws_obj_map[ws.id] = ws
-            tm = target_ws_map[ws.id]
+        for ws in own_ws_rows:
             workspaces_out.append(
                 ProfileWorkspaceOut(
                     id=ws.id,
@@ -435,119 +409,127 @@ def get_user_profile_by_username(
                     slug=ws.slug,
                     description=ws.description,
                     icon_color=ws.icon_color,
-                    role=tm.role,
-                    joined_at=tm.joined_at,
+                    role="owner",
+                    joined_at=ws.created_at,
                 )
             )
+        if workspace_id:
+            current_ws = next((w for w in workspaces_out if w.id == workspace_id), None)
+        if not current_ws and workspaces_out:
+            current_ws = workspaces_out[0]
 
-    current_ws: Optional[ProfileWorkspaceOut] = None
-    if workspace_id:
-        current_ws = next((w for w in workspaces_out if w.id == workspace_id), None)
-    if not current_ws and workspaces_out:
-        current_ws = workspaces_out[0]
-
-    # Authorized projects inside shared workspaces
+    # Authorized projects shared between viewer and target (strictly project-level RBAC)
     projects_out: List[ProfileProjectOut] = []
     authorized_project_ids: List[str] = []
     task_view_project_ids: List[str] = []
     project_meta_map: Dict[str, Project] = {}
 
-    if shared_ws_ids:
-        candidate_projects = (
-            db.query(Project)
-            .filter(Project.workspace_id.in_(shared_ws_ids))
-            .order_by(Project.updated_at.desc())
+    viewer_owned_ws_ids = [
+        row[0]
+        for row in db.query(Workspace.id).filter(Workspace.owner_id == current_user.id).all()
+    ]
+    viewer_pm_proj_ids = [
+        row[0]
+        for row in db.query(ProjectMember.project_id)
+        .filter(ProjectMember.user_id == current_user.id)
+        .all()
+    ]
+    proj_conds = [Project.created_by_id == current_user.id]
+    if viewer_owned_ws_ids:
+        proj_conds.append(Project.workspace_id.in_(viewer_owned_ws_ids))
+    if viewer_pm_proj_ids:
+        proj_conds.append(Project.id.in_(viewer_pm_proj_ids))
+
+    candidate_projects = (
+        db.query(Project)
+        .options(joinedload(Project.workspace))
+        .filter(or_(*proj_conds))
+        .order_by(Project.updated_at.desc())
+        .all()
+    )
+    if candidate_projects:
+        cand_ids = [p.id for p in candidate_projects]
+        viewer_contexts = get_effective_project_context_batch(
+            db, candidate_projects, None, None, current_user.id
+        )
+
+        # Target's explicit memberships in candidate projects
+        target_pms = (
+            db.query(ProjectMember)
+            .options(joinedload(ProjectMember.project_role))
+            .filter(
+                ProjectMember.user_id == target.id,
+                ProjectMember.project_id.in_(cand_ids),
+            )
             .all()
         )
-        if candidate_projects:
-            cand_ids = [p.id for p in candidate_projects]
-            # Check viewer's effective project permissions across all candidate projects per workspace
-            viewer_contexts: Dict[str, tuple[Optional[ProjectRole], set[str]]] = {}
-            projs_by_ws: Dict[str, List[Project]] = {}
-            for p in candidate_projects:
-                projs_by_ws.setdefault(p.workspace_id, []).append(p)
-            for ws_id, ws_projs in projs_by_ws.items():
-                ws_member = viewer_ws_map.get(ws_id)
-                if not ws_member:
-                    continue
-                viewer_contexts.update(
-                    get_effective_project_context_batch(
-                        db, ws_projs, ws_member, ws_obj_map.get(ws_id), current_user.id
-                    )
-                )
+        target_pm_map = {pm.project_id: pm for pm in target_pms}
 
-            # Target's explicit memberships in candidate projects
-            target_pms = (
-                db.query(ProjectMember)
-                .options(joinedload(ProjectMember.project_role))
-                .filter(
-                    ProjectMember.user_id == target.id,
-                    ProjectMember.project_id.in_(cand_ids),
-                )
-                .all()
+        visible_to_viewer: List[Project] = []
+        for p in candidate_projects:
+            ctx = viewer_contexts.get(p.id)
+            if not ctx:
+                continue
+            _, allowed = ctx
+            if "view_project" not in allowed:
+                continue
+
+            is_target_owner = bool(
+                p.created_by_id == target.id or (p.workspace and p.workspace.owner_id == target.id)
             )
-            target_pm_map = {pm.project_id: pm for pm in target_pms}
-
-            visible_to_viewer: List[Project] = []
-            for p in candidate_projects:
-                ctx = viewer_contexts.get(p.id)
-                if not ctx:
-                    continue
-                _, allowed = ctx
-                if "view_project" not in allowed:
-                    continue
+            if is_self or p.id in target_pm_map or is_target_owner:
                 authorized_project_ids.append(p.id)
                 project_meta_map[p.id] = p
                 if "view_tasks" in allowed:
                     task_view_project_ids.append(p.id)
+                visible_to_viewer.append(p)
 
-                # Include in target's Projects tab if target is an explicit ProjectMember
-                # or is owner/admin of the project's workspace
-                tm_ws = target_ws_map.get(p.workspace_id)
-                if p.id in target_pm_map or (tm_ws and tm_ws.role in ("owner", "admin")):
-                    visible_to_viewer.append(p)
-
-            if visible_to_viewer:
-                vis_ids = [p.id for p in visible_to_viewer]
-                member_counts = dict(
-                    db.query(ProjectMember.project_id, func.count(ProjectMember.id))
-                    .filter(ProjectMember.project_id.in_(vis_ids))
-                    .group_by(ProjectMember.project_id)
-                    .all()
+        if visible_to_viewer:
+            vis_ids = [p.id for p in visible_to_viewer]
+            member_counts = dict(
+                db.query(ProjectMember.project_id, func.count(ProjectMember.id))
+                .filter(ProjectMember.project_id.in_(vis_ids))
+                .group_by(ProjectMember.project_id)
+                .all()
+            )
+            task_counts = dict(
+                db.query(Task.project_id, func.count(Task.id))
+                .filter(Task.project_id.in_(vis_ids))
+                .group_by(Task.project_id)
+                .all()
+            )
+            for p in visible_to_viewer:
+                pm = target_pm_map.get(p.id)
+                is_target_owner = bool(
+                    p.created_by_id == target.id or (p.workspace and p.workspace.owner_id == target.id)
                 )
-                task_counts = dict(
-                    db.query(Task.project_id, func.count(Task.id))
-                    .filter(Task.project_id.in_(vis_ids))
-                    .group_by(Task.project_id)
-                    .all()
-                )
-                for p in visible_to_viewer:
-                    pm = target_pm_map.get(p.id)
-                    tm_ws = target_ws_map.get(p.workspace_id)
-                    role_name = None
-                    role_color = None
-                    if pm:
-                        role_name = pm.project_role.name if pm.project_role else pm.role
-                        role_color = pm.project_role.color if pm.project_role else None
-                    elif tm_ws:
-                        role_name = f"Workspace {tm_ws.role.title()}"
-                    projects_out.append(
-                        ProfileProjectOut(
-                            id=p.id,
-                            workspace_id=p.workspace_id,
-                            workspace_name=ws_name_map.get(p.workspace_id, "Workspace"),
-                            name=p.name,
-                            key=p.key,
-                            description=p.description,
-                            color=p.color,
-                            status=p.status,
-                            role_name=role_name,
-                            role_color=role_color,
-                            member_count=member_counts.get(p.id, 0),
-                            task_count=task_counts.get(p.id, 0),
-                            updated_at=p.updated_at,
-                        )
+                role_name = None
+                role_color = None
+                if is_target_owner:
+                    role_name = "Owner"
+                    role_color = "#7c3aed"
+                elif pm:
+                    role_name = pm.project_role.name if pm.project_role else pm.role
+                    role_color = pm.project_role.color if pm.project_role else None
+                projects_out.append(
+                    ProfileProjectOut(
+                        id=p.id,
+                        workspace_id=p.workspace_id,
+                        workspace_name=(
+                            p.workspace.name if p.workspace and is_self else "Shared Project"
+                        ),
+                        name=p.name,
+                        key=p.key,
+                        description=p.description,
+                        color=p.color,
+                        status=p.status,
+                        role_name=role_name,
+                        role_color=role_color,
+                        member_count=member_counts.get(p.id, 0),
+                        task_count=task_counts.get(p.id, 0),
+                        updated_at=p.updated_at,
                     )
+                )
 
     # Tasks assigned to target inside projects where viewer has view_tasks
     tasks_out: List[ProfileTaskOut] = []
@@ -580,44 +562,48 @@ def get_user_profile_by_username(
                 )
             )
 
-    # Activities performed by target inside shared workspaces & viewer-authorized projects
+    # Activities performed by target inside shared authorized projects (plus own workspace events for self)
     activities_out: List[ActivityLogOut] = []
-    if shared_ws_ids:
-        act_query = (
-            db.query(ActivityLog)
-            .filter(
-                ActivityLog.actor_id == target.id,
-                ActivityLog.workspace_id.in_(shared_ws_ids),
-            )
-        )
-        if authorized_project_ids:
-            act_query = act_query.filter(
-                or_(
+    if is_self or authorized_project_ids:
+        act_query = db.query(ActivityLog).filter(ActivityLog.actor_id == target.id)
+        if is_self and workspaces_out:
+            own_ws_ids = [w.id for w in workspaces_out]
+            if authorized_project_ids:
+                act_query = act_query.filter(
+                    or_(
+                        ActivityLog.project_id.in_(authorized_project_ids),
+                        (ActivityLog.project_id.is_(None) & ActivityLog.workspace_id.in_(own_ws_ids)),
+                    )
+                )
+            else:
+                act_query = act_query.filter(
                     ActivityLog.project_id.is_(None),
-                    ActivityLog.project_id.in_(authorized_project_ids),
+                    ActivityLog.workspace_id.in_(own_ws_ids),
                 )
-            )
+        elif authorized_project_ids:
+            act_query = act_query.filter(ActivityLog.project_id.in_(authorized_project_ids))
         else:
-            act_query = act_query.filter(ActivityLog.project_id.is_(None))
+            act_query = None
 
-        act_rows = act_query.order_by(ActivityLog.created_at.desc()).limit(30).all()
-        target_actor_summary = UserSummary.model_validate(target)
-        for a in act_rows:
-            activities_out.append(
-                ActivityLogOut(
-                    id=a.id,
-                    workspace_id=a.workspace_id,
-                    project_id=a.project_id,
-                    actor_id=a.actor_id,
-                    actor=target_actor_summary,
-                    action_type=a.action_type,
-                    summary=a.summary,
-                    entity_type=a.entity_type,
-                    entity_id=a.entity_id,
-                    metadata_json=a.metadata_json,
-                    created_at=a.created_at,
+        if act_query is not None:
+            act_rows = act_query.order_by(ActivityLog.created_at.desc()).limit(30).all()
+            target_actor_summary = UserSummary.model_validate(target)
+            for a in act_rows:
+                activities_out.append(
+                    ActivityLogOut(
+                        id=a.id,
+                        workspace_id=a.workspace_id,
+                        project_id=a.project_id,
+                        actor_id=a.actor_id,
+                        actor=target_actor_summary,
+                        action_type=a.action_type,
+                        summary=a.summary,
+                        entity_type=a.entity_type,
+                        entity_id=a.entity_id,
+                        metadata_json=a.metadata_json,
+                        created_at=a.created_at,
+                    )
                 )
-            )
 
     completed_count = sum(1 for t in tasks_out if t.status == "done")
     stats = ProfileStatsOut(

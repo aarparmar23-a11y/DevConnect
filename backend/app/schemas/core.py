@@ -308,6 +308,7 @@ class ProjectInvitationOut(BaseModel):
     project_id: str
     project_name: Optional[str] = None
     workspace_id: str
+    inviter_id: Optional[str] = None
     invited_user_id: Optional[str] = None
     invited_username: Optional[str] = None
     invited_email: Optional[str] = None
@@ -333,6 +334,11 @@ class ProjectOut(BaseModel):
     color: str
     status: str
     created_by_id: Optional[str] = None
+    owner_id: Optional[str] = None
+    owner_name: Optional[str] = None
+    owner_username: Optional[str] = None
+    owner_avatar_url: Optional[str] = None
+    is_shared: bool = False
     created_at: datetime
     updated_at: datetime
     member_count: int = 0

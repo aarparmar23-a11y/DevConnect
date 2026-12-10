@@ -66,13 +66,49 @@ def _serialize_role(
     )
 
 
-def _serialize_invitation(db: Session, inv: ProjectInvitation) -> ProjectInvitationOut:
-    proj = inv.project if "project" in inv.__dict__ else db.get(Project, inv.project_id)
+def _resolve_invitation_inviter(
+    db: Session,
+    inv: ProjectInvitation,
+    proj: Optional[Project],
+) -> Optional[User]:
     inviter = (
         inv.inviter
-        if "inviter" in inv.__dict__
+        if "inviter" in inv.__dict__ and inv.inviter is not None
         else (db.get(User, inv.inviter_id) if inv.inviter_id else None)
     )
+    if inviter:
+        return inviter
+    # Fallback for legacy invitations: inspect activity log, project creator, or workspace owner
+    act = (
+        db.query(ActivityLog)
+        .filter(
+            ActivityLog.entity_type == "invitation",
+            ActivityLog.entity_id == inv.id,
+            ActivityLog.actor_id.isnot(None),
+        )
+        .order_by(ActivityLog.created_at.desc())
+        .first()
+    )
+    if act and act.actor_id:
+        u = db.get(User, act.actor_id)
+        if u:
+            return u
+    if proj and proj.created_by_id:
+        u = db.get(User, proj.created_by_id)
+        if u:
+            return u
+    if proj:
+        from app.models.workspace import Workspace
+
+        ws = db.get(Workspace, proj.workspace_id)
+        if ws and ws.owner_id:
+            return db.get(User, ws.owner_id)
+    return None
+
+
+def _serialize_invitation(db: Session, inv: ProjectInvitation) -> ProjectInvitationOut:
+    proj = inv.project if "project" in inv.__dict__ else db.get(Project, inv.project_id)
+    inviter = _resolve_invitation_inviter(db, inv, proj)
     invited_user = (
         inv.invited_user
         if "invited_user" in inv.__dict__
@@ -83,6 +119,7 @@ def _serialize_invitation(db: Session, inv: ProjectInvitation) -> ProjectInvitat
         project_id=inv.project_id,
         project_name=proj.name if proj else None,
         workspace_id=inv.workspace_id,
+        inviter_id=inviter.id if inviter else inv.inviter_id,
         invited_user_id=inv.invited_user_id,
         invited_username=inv.invited_username or (invited_user.username if invited_user else None),
         invited_email=inv.invited_email,
@@ -535,7 +572,6 @@ def create_project_invitation(
         role = r
 
     target_user: Optional[User] = None
-    invited_email: Optional[str] = None
     raw_identifier = (payload.identifier or payload.username or payload.email or "").strip()
 
     if payload.user_id:
@@ -545,13 +581,22 @@ def create_project_invitation(
     elif raw_identifier:
         clean = raw_identifier.lstrip("@").strip()
         if "@" in clean and "." in clean.split("@", 1)[1]:
-            invited_email = clean.lower()
+            lookup_email = clean.lower()
             target_user = (
-                db.query(User).filter(func.lower(User.email) == invited_email).first()
+                db.query(User)
+                .filter(func.lower(User.email) == lookup_email, User.is_active == True)  # noqa: E712
+                .first()
             )
+            if not target_user:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"No active registered user found with email '{lookup_email}'",
+                )
         else:
             target_user = (
-                db.query(User).filter(func.lower(User.username) == clean.lower()).first()
+                db.query(User)
+                .filter(func.lower(User.username) == clean.lower(), User.is_active == True)  # noqa: E712
+                .first()
             )
             if not target_user:
                 raise HTTPException(
@@ -563,79 +608,54 @@ def create_project_invitation(
             status_code=400, detail="Provide a username, email address, or user_id"
         )
 
+    invited_email = target_user.email.lower()
     now = datetime.now(timezone.utc)
-    if target_user:
-        if target_user.id == current_user.id:
-            raise HTTPException(status_code=400, detail="You cannot invite yourself")
-        existing_pm = (
-            db.query(ProjectMember)
-            .filter(
-                ProjectMember.project_id == project_id,
-                ProjectMember.user_id == target_user.id,
-            )
-            .first()
+    if target_user.id == current_user.id:
+        raise HTTPException(status_code=400, detail="You cannot invite yourself")
+    existing_pm = (
+        db.query(ProjectMember)
+        .filter(
+            ProjectMember.project_id == project_id,
+            ProjectMember.user_id == target_user.id,
         )
-        if existing_pm:
+        .first()
+    )
+    if existing_pm:
+        raise HTTPException(
+            status_code=409,
+            detail=f"@{target_user.username} is already a member of this project",
+        )
+    pending_dups = (
+        db.query(ProjectInvitation)
+        .filter(
+            ProjectInvitation.project_id == project_id,
+            ProjectInvitation.invited_user_id == target_user.id,
+            ProjectInvitation.status == "pending",
+        )
+        .all()
+    )
+    for dup_inv in pending_dups:
+        exp = (
+            dup_inv.expires_at
+            if dup_inv.expires_at.tzinfo
+            else dup_inv.expires_at.replace(tzinfo=timezone.utc)
+        )
+        if exp < now:
+            dup_inv.status = "expired"
+        else:
             raise HTTPException(
                 status_code=409,
-                detail=f"@{target_user.username} is already a member of this project",
+                detail=f"An active invitation for @{target_user.username} is already pending",
             )
-        pending_dups = (
-            db.query(ProjectInvitation)
-            .filter(
-                ProjectInvitation.project_id == project_id,
-                ProjectInvitation.invited_user_id == target_user.id,
-                ProjectInvitation.status == "pending",
-            )
-            .all()
-        )
-        for dup_inv in pending_dups:
-            exp = (
-                dup_inv.expires_at
-                if dup_inv.expires_at.tzinfo
-                else dup_inv.expires_at.replace(tzinfo=timezone.utc)
-            )
-            if exp < now:
-                dup_inv.status = "expired"
-            else:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"An active invitation for @{target_user.username} is already pending",
-                )
-    elif invited_email:
-        if invited_email == current_user.email.lower():
-            raise HTTPException(status_code=400, detail="You cannot invite yourself")
-        pending_dups = (
-            db.query(ProjectInvitation)
-            .filter(
-                ProjectInvitation.project_id == project_id,
-                func.lower(ProjectInvitation.invited_email) == invited_email,
-                ProjectInvitation.status == "pending",
-            )
-            .all()
-        )
-        for dup_inv in pending_dups:
-            exp = (
-                dup_inv.expires_at
-                if dup_inv.expires_at.tzinfo
-                else dup_inv.expires_at.replace(tzinfo=timezone.utc)
-            )
-            if exp < now:
-                dup_inv.status = "expired"
-            else:
-                raise HTTPException(
-                    status_code=409,
-                    detail="An active invitation for this email is already pending",
-                )
 
     token = secrets.token_urlsafe(24)
     inv = ProjectInvitation(
         project_id=project_id,
         workspace_id=project.workspace_id,
         inviter_id=current_user.id,
-        invited_user_id=target_user.id if target_user else None,
-        invited_email=invited_email if not target_user else None,
-        invited_username=target_user.username if target_user else None,
+        invited_user_id=target_user.id,
+        invited_email=invited_email,
+        invited_username=target_user.username,
         role_id=role.id,
         role_name=role.name,
         token=token,
@@ -669,14 +689,14 @@ def create_project_invitation(
             actor_id=current_user.id,
             type="invitation",
             title=f"Project invitation: {project.name}",
-            body=f"{current_user.full_name} (@{current_user.username}) invited you to join '{project.name}' as {role.name}.",
+            body=f"{current_user.full_name} invited you to join the project {project.name} as {role.name}.",
             link=f"/project-invite/{token}",
         )
 
     db.commit()
     db.refresh(inv)
     if notif:
-        push_notification_ws(notif, actor=current_user)
+        push_notification_ws(notif, actor=current_user, invitation=inv, project_name=project.name)
     broadcast_project_event(
         project_id,
         "member:updated",
@@ -772,13 +792,27 @@ def get_project_invitation_by_token(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    inv = db.query(ProjectInvitation).filter(ProjectInvitation.token == token).first()
+    inv = (
+        db.query(ProjectInvitation)
+        .options(
+            selectinload(ProjectInvitation.project),
+            selectinload(ProjectInvitation.inviter),
+            selectinload(ProjectInvitation.invited_user),
+        )
+        .filter(ProjectInvitation.token == token)
+        .first()
+    )
     if not inv:
         raise HTTPException(status_code=404, detail="Invitation not found")
     if inv.invited_user_id and inv.invited_user_id != current_user.id:
         raise HTTPException(status_code=403, detail="This invitation belongs to another user")
     if inv.invited_email and inv.invited_email.lower() != current_user.email.lower():
         raise HTTPException(status_code=403, detail="This invitation was sent to another email")
+    if inv.status == "pending":
+        exp = inv.expires_at if inv.expires_at.tzinfo else inv.expires_at.replace(tzinfo=timezone.utc)
+        if exp < datetime.now(timezone.utc):
+            inv.status = "expired"
+            db.commit()
     return _serialize_invitation(db, inv)
 
 
@@ -793,24 +827,7 @@ def accept_project_invitation(
     if not project:
         raise HTTPException(status_code=404, detail="Project no longer exists")
 
-    # Ensure workspace membership so user can open the project cleanly
-    ws_member = (
-        db.query(WorkspaceMember)
-        .filter(
-            WorkspaceMember.workspace_id == project.workspace_id,
-            WorkspaceMember.user_id == current_user.id,
-        )
-        .first()
-    )
-    if not ws_member:
-        db.add(
-            WorkspaceMember(
-                workspace_id=project.workspace_id,
-                user_id=current_user.id,
-                role="member",
-            )
-        )
-
+    # Strict project-only collaboration: NEVER grant workspace membership when joining a project.
     roles_by_slug = ensure_project_default_roles(db, project.id)
     role = db.get(ProjectRole, inv.role_id) if inv.role_id else roles_by_slug["member"]
     if not role or role.project_id != project.id:
@@ -834,6 +851,14 @@ def accept_project_invitation(
         db.add(pm)
 
     inv.status = "accepted"
+    if not inv.invited_user_id:
+        inv.invited_user_id = current_user.id
+    db.query(Notification).filter(
+        Notification.user_id == current_user.id,
+        Notification.type == "invitation",
+        Notification.link == f"/project-invite/{token}",
+        Notification.is_read.is_(False),
+    ).update({"is_read": True})
     record_activity(
         db,
         workspace_id=project.workspace_id,
@@ -882,6 +907,7 @@ def accept_project_invitation(
 
 
 @router.post("/project-invitations/{token}/decline")
+@router.post("/project-invitations/{token}/reject")
 def decline_project_invitation(
     token: str,
     current_user: User = Depends(get_current_user),
@@ -889,7 +915,15 @@ def decline_project_invitation(
 ):
     inv = _get_inv_for_user(db, token, current_user)
     project = db.get(Project, inv.project_id)
-    inv.status = "declined"
+    inv.status = "rejected"
+    if not inv.invited_user_id:
+        inv.invited_user_id = current_user.id
+    db.query(Notification).filter(
+        Notification.user_id == current_user.id,
+        Notification.type == "invitation",
+        Notification.link == f"/project-invite/{token}",
+        Notification.is_read.is_(False),
+    ).update({"is_read": True})
 
     notif: Optional[Notification] = None
     if inv.inviter_id and inv.inviter_id != current_user.id and project:

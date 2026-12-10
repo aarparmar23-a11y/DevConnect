@@ -95,11 +95,11 @@ def resolve_member_role(
 def get_effective_project_context_batch(
     db: Session,
     projects: list[Project],
-    ws_member: WorkspaceMember,
-    workspace: Optional[Workspace],
-    user_id: str,
+    ws_member: Optional[WorkspaceMember] = None,
+    workspace: Optional[Workspace] = None,
+    user_id: str = "",
 ) -> dict[str, tuple[Optional[ProjectRole], set[str]]]:
-    """Batch-resolve role and effective permissions for a list of projects in 2 queries."""
+    """Batch-resolve role and effective permissions strictly via project ownership or ProjectMember."""
     if not projects:
         return {}
 
@@ -122,7 +122,6 @@ def get_effective_project_context_batch(
             for r in roles_by_proj_slug[pid].values():
                 roles_by_id[r.id] = r
 
-    is_ws_owner = (workspace and workspace.owner_id == user_id) or ws_member.role == "owner"
     pm_rows = (
         db.query(ProjectMember)
         .filter(ProjectMember.project_id.in_(project_ids), ProjectMember.user_id == user_id)
@@ -133,7 +132,12 @@ def get_effective_project_context_batch(
     resolved: dict[str, tuple[Optional[ProjectRole], set[str]]] = {}
     for proj in projects:
         by_slug = roles_by_proj_slug[proj.id]
-        if is_ws_owner or proj.created_by_id == user_id:
+        proj_ws = proj.workspace if "workspace" in proj.__dict__ and proj.workspace is not None else workspace
+        is_owner = bool(
+            (proj_ws and proj_ws.owner_id == user_id and proj.workspace_id == proj_ws.id)
+            or proj.created_by_id == user_id
+        )
+        if is_owner:
             resolved[proj.id] = (by_slug.get("owner"), set(_ALL_PERMISSION_SET))
             continue
 
@@ -150,19 +154,14 @@ def get_effective_project_context_batch(
             resolved[proj.id] = (role, {p for p, ok in perm_map.items() if ok})
             continue
 
-        if ws_member.role == "admin":
-            admin_role = by_slug["admin"]
-            perm_map = get_role_permission_map(db, admin_role)
-            resolved[proj.id] = (admin_role, {p for p, ok in perm_map.items() if ok})
-        else:
-            resolved[proj.id] = (None, set())
+        resolved[proj.id] = (None, set())
 
     return resolved
 
 
 def get_effective_project_context(
     db: Session, project_id: str, user_id: str
-) -> tuple[Project, WorkspaceMember, Optional[ProjectMember], ProjectRole, set[str]]:
+) -> tuple[Project, Optional[WorkspaceMember], Optional[ProjectMember], ProjectRole, set[str]]:
     project = (
         db.query(Project)
         .options(joinedload(Project.workspace))
@@ -172,28 +171,22 @@ def get_effective_project_context(
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
-    ws_member = (
-        db.query(WorkspaceMember)
-        .filter(
-            WorkspaceMember.workspace_id == project.workspace_id,
-            WorkspaceMember.user_id == user_id,
-        )
-        .first()
-    )
-    if not ws_member:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this workspace",
-        )
-
     workspace = project.workspace
+    is_owner = bool((workspace and workspace.owner_id == user_id) or project.created_by_id == user_id)
 
-    # Workspace owner or project creator always retains full Owner permissions
-    if (workspace and workspace.owner_id == user_id) or ws_member.role == "owner" or project.created_by_id == user_id:
+    if is_owner:
         pm = (
             db.query(ProjectMember)
             .options(joinedload(ProjectMember.project_role))
             .filter(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)
+            .first()
+        )
+        ws_member = (
+            db.query(WorkspaceMember)
+            .filter(
+                WorkspaceMember.workspace_id == project.workspace_id,
+                WorkspaceMember.user_id == user_id,
+            )
             .first()
         )
         if pm and pm.project_role:
@@ -212,14 +205,7 @@ def get_effective_project_context(
         role = resolve_member_role(db, project, pm)
         perm_map = get_role_permission_map(db, role)
         allowed = {p for p, ok in perm_map.items() if ok}
-        return project, ws_member, pm, role, allowed
-
-    if ws_member.role == "admin":
-        roles_by_slug = ensure_project_default_roles(db, project_id)
-        admin_role = roles_by_slug["admin"]
-        perm_map = get_role_permission_map(db, admin_role)
-        allowed = {p for p, ok in perm_map.items() if ok}
-        return project, ws_member, None, admin_role, allowed
+        return project, None, pm, role, allowed
 
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -229,7 +215,7 @@ def get_effective_project_context(
 
 def require_project_permission(
     db: Session, project_id: str, user_id: str, permission: str
-) -> tuple[Project, WorkspaceMember, Optional[ProjectMember], ProjectRole, set[str]]:
+) -> tuple[Project, Optional[WorkspaceMember], Optional[ProjectMember], ProjectRole, set[str]]:
     ctx = get_effective_project_context(db, project_id, user_id)
     _, _, _, _, allowed = ctx
     if permission not in allowed:

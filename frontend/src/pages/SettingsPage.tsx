@@ -1,18 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Monitor, Moon, Sparkles, Sun, Trash2, UserPlus } from 'lucide-react';
+import { Lock, Monitor, Moon, Sparkles, Sun } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme, ThemeChoice } from '../contexts/ThemeContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useToast } from '../contexts/ToastContext';
-import { AIStatus, WorkspaceInvitation } from '../types';
-import { Avatar, Badge, Button, Input, Textarea } from '../components/ui/Primitives';
+import { AIStatus } from '../types';
+import { Badge, Button, Input, Textarea } from '../components/ui/Primitives';
 
 export function SettingsPage() {
   const { user, refreshUser } = useAuth();
   const { theme, setTheme, resolvedTheme } = useTheme();
-  const { activeWorkspace, members, refreshWorkspaces, refreshMembers } = useWorkspace();
+  const { activeWorkspace, refreshWorkspaces } = useWorkspace();
   const { pushToast } = useToast();
 
   // Profile
@@ -23,22 +23,15 @@ export function SettingsPage() {
   const [bio, setBio] = useState(user?.bio || '');
   const [savingProfile, setSavingProfile] = useState(false);
 
-  // Workspace Settings
+  // Private Workspace Settings (owner-only)
   const [wsName, setWsName] = useState(activeWorkspace?.name || '');
   const [wsDesc, setWsDesc] = useState(activeWorkspace?.description || '');
   const [savingWs, setSavingWs] = useState(false);
 
-  // Invites
-  const [invites, setInvites] = useState<WorkspaceInvitation[]>([]);
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState<'member' | 'admin'>('member');
-  const [inviting, setInviting] = useState(false);
-
   // AI status
   const [aiStatus, setAiStatus] = useState<AIStatus | null>(null);
 
-  const isWsAdmin =
-    activeWorkspace?.current_user_role === 'owner' || activeWorkspace?.current_user_role === 'admin';
+  const isWsOwner = Boolean(activeWorkspace && user && activeWorkspace.owner_id === user.id);
 
   useEffect(() => {
     if (user) {
@@ -54,16 +47,11 @@ export function SettingsPage() {
     if (activeWorkspace) {
       setWsName(activeWorkspace.name);
       setWsDesc(activeWorkspace.description || '');
-      if (isWsAdmin) {
-        apiFetch<WorkspaceInvitation[]>(`/workspaces/${activeWorkspace.id}/invitations`)
-          .then(setInvites)
-          .catch(() => {});
-      }
     }
-    apiFetch<AIStatus>('/ai/status')
+    apiFetch<AIStatus>('/ai/status', { cacheTtlMs: 120000 })
       .then(setAiStatus)
       .catch(() => {});
-  }, [activeWorkspace?.id, isWsAdmin]);
+  }, [activeWorkspace?.id]);
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,7 +79,7 @@ export function SettingsPage() {
 
   const handleSaveWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeWorkspace) return;
+    if (!activeWorkspace || !isWsOwner) return;
     setSavingWs(true);
     try {
       await apiFetch(`/workspaces/${activeWorkspace.id}`, {
@@ -107,62 +95,13 @@ export function SettingsPage() {
     }
   };
 
-  const handleRoleChange = async (memberUserId: string, role: 'admin' | 'member') => {
-    if (!activeWorkspace) return;
-    try {
-      await apiFetch(`/workspaces/${activeWorkspace.id}/members/${memberUserId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ role }),
-      });
-      await refreshMembers();
-      pushToast('Member role updated', 'success');
-    } catch (err: any) {
-      pushToast(err.message || 'Failed to change role', 'error');
-    }
-  };
-
-  const handleRemoveMember = async (memberUserId: string) => {
-    if (!activeWorkspace || !window.confirm('Remove this member from the workspace?')) return;
-    try {
-      await apiFetch(`/workspaces/${activeWorkspace.id}/members/${memberUserId}`, {
-        method: 'DELETE',
-      });
-      await refreshMembers();
-      pushToast('Member removed', 'info');
-    } catch (err: any) {
-      pushToast(err.message || 'Failed to remove member', 'error');
-    }
-  };
-
-  const handleInvite = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activeWorkspace || !inviteEmail.trim()) return;
-    setInviting(true);
-    try {
-      const inv = await apiFetch<WorkspaceInvitation>(
-        `/workspaces/${activeWorkspace.id}/invitations`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ identifier: inviteEmail.trim(), role: inviteRole }),
-        }
-      );
-      setInvites((prev) => [inv, ...prev]);
-      setInviteEmail('');
-      pushToast(`Invitation created for ${inv.email}`, 'success');
-    } catch (err: any) {
-      pushToast(err.message || 'Invitation failed', 'error');
-    } finally {
-      setInviting(false);
-    }
-  };
-
   return (
     <div className="px-6 sm:px-10 py-6 sm:py-8 max-w-4xl mx-auto space-y-7">
       <div className="pb-4 border-b border-[var(--border-subtle)]">
         <div className="kicker mb-1">Configuration</div>
         <h1 className="text-2xl font-semibold tracking-tight text-primary">Settings</h1>
         <p className="text-xs text-secondary mt-0.5">
-          Developer profile, appearance, workspace members, and integrations.
+          Developer profile, appearance, private workspace preferences, and integrations.
         </p>
       </div>
 
@@ -250,153 +189,46 @@ export function SettingsPage() {
         </form>
       </section>
 
-      {/* Workspace Settings & Members */}
-      {activeWorkspace && (
+      {/* Private Workspace Settings (Owner Only) */}
+      {activeWorkspace && isWsOwner && (
         <section className="surface-card rounded-xl p-5 space-y-5">
-          <div className="flex items-center justify-between">
-            <h2 className="kicker">Workspace · {activeWorkspace.name}</h2>
-            <Badge tone="accent" className="uppercase">
-              {activeWorkspace.current_user_role}
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="kicker">Private Workspace · {activeWorkspace.name}</h2>
+            <Badge tone="accent" className="inline-flex items-center gap-1 uppercase">
+              <Lock className="w-3 h-3" />
+              Owner Only
             </Badge>
           </div>
 
-          {isWsAdmin && (
-            <form onSubmit={handleSaveWorkspace} className="space-y-3 pb-4 border-b border-[var(--border-subtle)]">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <Input
-                  label="Workspace Name"
-                  value={wsName}
-                  onChange={(e) => setWsName(e.target.value)}
-                  required
-                />
-                <Input
-                  label="Description"
-                  value={wsDesc}
-                  onChange={(e) => setWsDesc(e.target.value)}
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button type="submit" size="sm" loading={savingWs}>
-                  Update Workspace
-                </Button>
-              </div>
-            </form>
-          )}
+          <form onSubmit={handleSaveWorkspace} className="space-y-3 pb-4 border-b border-[var(--border-subtle)]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Input
+                label="Workspace Name"
+                value={wsName}
+                onChange={(e) => setWsName(e.target.value)}
+                required
+              />
+              <Input
+                label="Description"
+                value={wsDesc}
+                onChange={(e) => setWsDesc(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end">
+              <Button type="submit" size="sm" loading={savingWs}>
+                Update Workspace
+              </Button>
+            </div>
+          </form>
 
-          {/* Member Management */}
-          <div className="space-y-3">
-            <h3 className="kicker">Members ({members.length})</h3>
-            <div className="divide-y divide-[var(--border-subtle)] border border-[var(--border-subtle)] rounded-xl overflow-hidden">
-              {members.map((m) => (
-                <div
-                  key={m.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
-                >
-                  <Link
-                    to={`/profile/${encodeURIComponent(m.user.username)}`}
-                    className="flex items-center gap-2.5 group min-w-0"
-                  >
-                    <Avatar name={m.user.full_name} avatarUrl={m.user.avatar_url} size="sm" />
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-primary group-hover:underline truncate">
-                        {m.user.full_name}
-                        <span className="ml-1.5 font-mono font-normal text-[11px] text-muted">
-                          @{m.user.username}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-muted truncate">{m.user.email}</div>
-                    </div>
-                  </Link>
-                  <div className="flex items-center gap-2">
-                    {isWsAdmin && m.role !== 'owner' ? (
-                      <>
-                        <select
-                          aria-label={`Role for ${m.user.full_name}`}
-                          value={m.role}
-                          onChange={(e) =>
-                            handleRoleChange(m.user_id, e.target.value as 'admin' | 'member')
-                          }
-                          className="px-2 py-1 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                        >
-                          <option value="member">Member</option>
-                          <option value="admin">Admin</option>
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveMember(m.user_id)}
-                          aria-label={`Remove ${m.user.full_name}`}
-                          className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-muted hover:text-rose-400 cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </>
-                    ) : (
-                      <Badge className="capitalize">{m.role}</Badge>
-                    )}
-                  </div>
-                </div>
-              ))}
+          <div className="rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] px-4 py-3 text-xs text-secondary leading-relaxed flex items-start gap-2.5">
+            <Lock className="w-4 h-4 text-muted shrink-0 mt-0.5" />
+            <div>
+              <div className="font-medium text-primary mb-0.5">Workspace Isolation Active</div>
+              Your workspace is strictly private to your account. Collaboration happens per project
+              only — open any project&apos;s <strong className="text-primary">Settings → Members</strong> tab to invite collaborators by email or username without granting access to your workspace.
             </div>
           </div>
-
-          {isWsAdmin && (
-            <div className="space-y-3 pt-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-muted">
-                Invite Teammates
-              </h3>
-              <form onSubmit={handleInvite} className="flex flex-col sm:flex-row gap-2">
-                <div className="flex-1">
-                  <Input
-                    type="text"
-                    placeholder="@username or teammate@company.dev"
-                    aria-label="Teammate username or email"
-                    autoComplete="off"
-                    autoCorrect="off"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    required
-                  />
-                </div>
-                <select
-                  aria-label="Invite role"
-                  value={inviteRole}
-                  onChange={(e) => setInviteRole(e.target.value as any)}
-                  className="px-3 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
-                >
-                  <option value="member">Member</option>
-                  <option value="admin">Admin</option>
-                </select>
-                <Button type="submit" loading={inviting}>
-                  <UserPlus className="w-4 h-4" />
-                  Send Invite
-                </Button>
-              </form>
-
-              {invites.length > 0 && (
-                <div className="space-y-1.5 pt-2">
-                  {invites.slice(0, 5).map((inv) => (
-                    <div
-                      key={inv.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-[3px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs"
-                    >
-                      <span className="text-primary">{inv.email}</span>
-                      <div className="flex items-center gap-2">
-                        <Badge className="capitalize">{inv.role}</Badge>
-                        <Badge tone={inv.status === 'accepted' ? 'success' : 'neutral'}>
-                          {inv.status}
-                        </Badge>
-                        {inv.status === 'pending' && (
-                          <code className="text-[10px] text-muted">/invite/{inv.token}</code>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </section>
       )}
 

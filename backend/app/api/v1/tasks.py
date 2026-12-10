@@ -10,6 +10,7 @@ from app.models.notification import Notification
 from app.models.project import Project, ProjectMember
 from app.models.task import Task, TaskComment, TaskLabel
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.core import UserSummary
 from app.schemas.domain import (
     TaskCommentCreateIn,
@@ -40,21 +41,28 @@ STATUS_LABELS = {
 
 
 def _verify_project_assignee(db: Session, project_id: str, assignee_id: str) -> User:
-    user = (
-        db.query(User)
-        .join(ProjectMember, ProjectMember.user_id == User.id)
-        .filter(
-            ProjectMember.project_id == project_id,
-            User.id == assignee_id,
-            User.is_active.is_(True),
-        )
-        .first()
-    )
-    if not user:
+    user = db.get(User, assignee_id)
+    if not user or not user.is_active:
         raise HTTPException(
             status_code=400,
             detail="Assignee must be an active member of this project",
         )
+    proj = db.get(Project, project_id)
+    if not proj:
+        raise HTTPException(status_code=404, detail="Project not found")
+    ws = db.get(Workspace, proj.workspace_id)
+    is_owner = proj.created_by_id == assignee_id or (ws and ws.owner_id == assignee_id)
+    if not is_owner:
+        pm = (
+            db.query(ProjectMember)
+            .filter(ProjectMember.project_id == project_id, ProjectMember.user_id == assignee_id)
+            .first()
+        )
+        if not pm:
+            raise HTTPException(
+                status_code=400,
+                detail="Assignee must be an active member of this project",
+            )
     return user
 
 

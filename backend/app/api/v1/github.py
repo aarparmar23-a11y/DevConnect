@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.core.deps import get_current_user, verify_project_access
+from app.core.deps import get_current_user, require_project_permission, verify_project_access
 from app.core.security import decrypt_secret, encrypt_secret
 from app.db.session import get_db
 from app.models.github import GitHubConnection, GitHubEventCache, LinkedRepository
@@ -148,7 +148,9 @@ def list_linked_repos(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
+    require_project_permission(
+        db, project_id, current_user.id, "manage_project_settings"
+    )
     repos = (
         db.query(LinkedRepository)
         .filter(LinkedRepository.project_id == project_id)
@@ -165,7 +167,9 @@ async def link_repository(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _ = verify_project_access(db, project_id, current_user.id)
+    proj, _, _, _, _ = require_project_permission(
+        db, project_id, current_user.id, "manage_project_settings"
+    )
     owner, repo_name = payload.full_name.strip().split("/", 1)
     existing = (
         db.query(LinkedRepository)
@@ -233,7 +237,9 @@ def unlink_repository(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    verify_project_access(db, project_id, current_user.id)
+    require_project_permission(
+        db, project_id, current_user.id, "manage_project_settings"
+    )
     linked = (
         db.query(LinkedRepository)
         .filter(LinkedRepository.id == repo_id, LinkedRepository.project_id == project_id)

@@ -280,7 +280,7 @@ def list_channel_messages(
     if not ch:
         raise HTTPException(status_code=404, detail="Channel not found")
     if ch.project_id:
-        require_project_permission(db, ch.project_id, current_user.id, "send_messages")
+        require_project_permission(db, ch.project_id, current_user.id, "view_project")
     else:
         get_workspace_membership(db, ch.workspace_id, current_user.id)
 
@@ -924,20 +924,8 @@ def get_or_create_dm_thread(
             thread = candidates[0]
 
     if not thread:
-        resolved_ws_id: Optional[str] = None
-        if payload.workspace_id:
-            recipient_ws_member = (
-                db.query(WorkspaceMember)
-                .filter(
-                    WorkspaceMember.workspace_id == payload.workspace_id,
-                    WorkspaceMember.user_id == payload.recipient_id,
-                )
-                .first()
-            )
-            if recipient_ws_member:
-                resolved_ws_id = payload.workspace_id
         thread = DirectMessageThread(
-            workspace_id=resolved_ws_id,
+            workspace_id=None,
             user_a_id=ua,
             user_b_id=ub,
         )
@@ -1300,10 +1288,6 @@ def delete_message(
             and msg.sender_id == current_user.id
         )
     else:
-        if not msg.workspace_id:
-            raise HTTPException(status_code=403, detail="Not permitted to delete this message")
-        ws_member = get_workspace_membership(db, msg.workspace_id, current_user.id)
-        permitted = msg.sender_id == current_user.id or ws_member.role in ("owner", "admin")
         if msg.channel_id:
             ch = db.get(Channel, msg.channel_id)
             if ch and ch.project_id:
@@ -1313,6 +1297,16 @@ def delete_message(
                 permitted = "delete_messages" in allowed or (
                     msg.sender_id == current_user.id and "edit_own_messages" in allowed
                 )
+            elif ch:
+                get_workspace_membership(db, ch.workspace_id, current_user.id)
+                permitted = True
+            else:
+                permitted = False
+        elif msg.workspace_id:
+            get_workspace_membership(db, msg.workspace_id, current_user.id)
+            permitted = True
+        else:
+            permitted = False
     if not permitted:
         raise HTTPException(status_code=403, detail="Not permitted to delete this message")
 
@@ -1340,6 +1334,14 @@ def toggle_reaction(
         thread = db.get(DirectMessageThread, msg.dm_thread_id)
         if not thread or current_user.id not in (thread.user_a_id, thread.user_b_id):
             raise HTTPException(status_code=403, detail="Access denied to this direct message thread")
+    elif msg.channel_id:
+        ch = db.get(Channel, msg.channel_id)
+        if not ch:
+            raise HTTPException(status_code=404, detail="Channel not found")
+        if ch.project_id:
+            require_project_permission(db, ch.project_id, current_user.id, "send_messages")
+        else:
+            get_workspace_membership(db, ch.workspace_id, current_user.id)
     elif msg.workspace_id:
         get_workspace_membership(db, msg.workspace_id, current_user.id)
     else:

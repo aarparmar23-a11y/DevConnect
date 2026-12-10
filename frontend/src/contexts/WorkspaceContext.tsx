@@ -1,20 +1,24 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { apiFetch, getCachedApiData, getStoredAccessToken } from '../api/client';
-import { Project, Workspace, WorkspaceInvitation, WorkspaceMember } from '../types';
+import { Project, ProjectInvitation, Workspace, WorkspaceInvitation, WorkspaceMember } from '../types';
 import { useAuth } from './AuthContext';
 
 interface WorkspaceContextValue {
   workspaces: Workspace[];
   activeWorkspace: Workspace | null;
   projects: Project[];
+  sharedProjects: Project[];
   members: WorkspaceMember[];
   pendingInvites: WorkspaceInvitation[];
+  pendingProjectInvites: ProjectInvitation[];
   loading: boolean;
   selectWorkspace: (workspaceId: string) => void;
   refreshWorkspaces: () => Promise<void>;
   refreshProjects: () => Promise<void>;
+  refreshSharedProjects: () => Promise<void>;
   refreshMembers: () => Promise<void>;
   refreshInvites: () => Promise<void>;
+  refreshProjectInvites: (fresh?: boolean) => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -27,19 +31,23 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     localStorage.getItem(ACTIVE_WS_KEY)
   );
   const [projects, setProjects] = useState<Project[]>([]);
+  const [sharedProjects, setSharedProjects] = useState<Project[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
-  const [pendingInvites, setPendingInvites] = useState<WorkspaceInvitation[]>([]);
+  const [pendingProjectInvites, setPendingProjectInvites] = useState<ProjectInvitation[]>([]);
   const [loading, setLoading] = useState(false);
 
   const activeWorkspace =
     workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
-  const targetWorkspaceId = activeWorkspace?.id || activeWorkspaceId;
+  const targetWorkspaceId = activeWorkspace?.id || null;
 
   const refreshWorkspaces = useCallback(async () => {
     if (!user || !getStoredAccessToken()) {
       setWorkspaces([]);
+      setActiveWorkspaceId(null);
       setProjects([]);
+      setSharedProjects([]);
       setMembers([]);
+      setPendingProjectInvites([]);
       return;
     }
     const cached = getCachedApiData<Workspace[]>('/workspaces');
@@ -64,18 +72,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user?.id, sessionVersion]);
 
+  const refreshProjectInvites = useCallback(
+    async (fresh = false) => {
+      if (!user || !getStoredAccessToken()) {
+        setPendingProjectInvites([]);
+        return;
+      }
+      try {
+        const invites = await apiFetch<ProjectInvitation[]>('/project-invitations/pending', {
+          fresh,
+        });
+        setPendingProjectInvites(invites);
+      } catch {
+        // ignore
+      }
+    },
+    [user?.id, sessionVersion]
+  );
+
   const refreshInvites = useCallback(async () => {
-    if (!user || !getStoredAccessToken()) {
-      setPendingInvites([]);
-      return;
-    }
-    try {
-      const invites = await apiFetch<WorkspaceInvitation[]>('/workspaces/invitations/pending');
-      setPendingInvites(invites);
-    } catch {
-      // ignore
-    }
-  }, [user?.id, sessionVersion]);
+    await refreshProjectInvites(true);
+  }, [refreshProjectInvites]);
 
   const refreshProjects = useCallback(async () => {
     if (!user || !targetWorkspaceId || !getStoredAccessToken()) {
@@ -92,6 +109,22 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       // ignore on auth invalidation
     }
   }, [user?.id, targetWorkspaceId, sessionVersion]);
+
+  const refreshSharedProjects = useCallback(async () => {
+    if (!user || !getStoredAccessToken()) {
+      setSharedProjects([]);
+      return;
+    }
+    const path = '/projects/shared';
+    const cached = getCachedApiData<Project[]>(path);
+    if (cached) setSharedProjects(cached);
+    try {
+      const list = await apiFetch<Project[]>(path);
+      setSharedProjects(list);
+    } catch {
+      // ignore
+    }
+  }, [user?.id, sessionVersion]);
 
   const refreshMembers = useCallback(async () => {
     if (!user || !targetWorkspaceId || !getStoredAccessToken()) {
@@ -111,8 +144,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     refreshWorkspaces();
-    refreshInvites();
-  }, [refreshWorkspaces, refreshInvites]);
+    refreshSharedProjects();
+    refreshProjectInvites();
+  }, [refreshWorkspaces, refreshSharedProjects, refreshProjectInvites]);
 
   useEffect(() => {
     if (targetWorkspaceId) {
@@ -141,27 +175,34 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       workspaces,
       activeWorkspace,
       projects,
+      sharedProjects,
       members,
-      pendingInvites,
+      pendingInvites: [] as WorkspaceInvitation[],
+      pendingProjectInvites,
       loading,
       selectWorkspace,
       refreshWorkspaces,
       refreshProjects,
+      refreshSharedProjects,
       refreshMembers,
       refreshInvites,
+      refreshProjectInvites,
     }),
     [
       workspaces,
       activeWorkspace,
       projects,
+      sharedProjects,
       members,
-      pendingInvites,
+      pendingProjectInvites,
       loading,
       selectWorkspace,
       refreshWorkspaces,
       refreshProjects,
+      refreshSharedProjects,
       refreshMembers,
       refreshInvites,
+      refreshProjectInvites,
     ]
   );
 

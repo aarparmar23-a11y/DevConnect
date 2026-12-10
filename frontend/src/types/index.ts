@@ -164,6 +164,11 @@ export interface Project {
   color: string;
   status: 'active' | 'archived';
   created_by_id?: string | null;
+  owner_id?: string | null;
+  owner_name?: string | null;
+  owner_username?: string | null;
+  owner_avatar_url?: string | null;
+  is_shared?: boolean;
   created_at: string;
   updated_at: string;
   member_count: number;
@@ -204,6 +209,7 @@ export interface ProjectInvitation {
   project_id: string;
   project_name?: string | null;
   workspace_id: string;
+  inviter_id?: string | null;
   invited_user_id?: string | null;
   invited_username?: string | null;
   invited_email?: string | null;
@@ -437,16 +443,30 @@ export interface GitHubRepoDetails {
   }[];
 }
 
+export interface NotificationInvitationMeta {
+  id: string;
+  project_id: string;
+  project_name?: string | null;
+  role_name: string;
+  token: string;
+  status: string;
+  inviter_id?: string | null;
+  created_at: string;
+  expires_at?: string | null;
+}
+
 export interface NotificationItem {
   id: string;
   user_id: string;
   workspace_id?: string | null;
   project_id?: string | null;
+  actor_id?: string | null;
   actor?: UserSummary | null;
   type: string;
   title: string;
   body: string;
   link?: string | null;
+  invitation?: NotificationInvitationMeta | null;
   is_read: boolean;
   created_at: string;
 }

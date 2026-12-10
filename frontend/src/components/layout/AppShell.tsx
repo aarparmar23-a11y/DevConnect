@@ -8,6 +8,7 @@ import {
   GitBranch,
   Hash,
   LayoutGrid,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
@@ -17,6 +18,7 @@ import {
   Plus,
   Search,
   Settings,
+  Share2,
   Sun,
   Terminal,
   User as UserIcon,
@@ -29,7 +31,7 @@ import { useWorkspace } from '../../contexts/WorkspaceContext';
 import { useWS } from '../../contexts/WebSocketContext';
 import { useToast } from '../../contexts/ToastContext';
 import { apiFetch } from '../../api/client';
-import { PresenceStatus, ProjectInvitation } from '../../types';
+import { PresenceStatus } from '../../types';
 import { Avatar, Badge, Button, Input, Modal, PresenceDot, Textarea } from '../ui/Primitives';
 import { GlobalSearchModal } from '../GlobalSearchModal';
 import { NotificationBell } from '../NotificationBell';
@@ -45,11 +47,13 @@ export function AppShell() {
     workspaces,
     activeWorkspace,
     projects,
-    pendingInvites,
+    sharedProjects,
+    pendingProjectInvites,
     selectWorkspace,
     refreshWorkspaces,
     refreshProjects,
-    refreshInvites,
+    refreshSharedProjects,
+    refreshProjectInvites,
   } = useWorkspace();
   const { connected: wsConnected, getUserPresence, updatePresence, subscribe } = useWS();
   const { pushToast } = useToast();
@@ -69,7 +73,6 @@ export function AppShell() {
   const [presenceMenuOpen, setPresenceMenuOpen] = useState(false);
   const wsDropdownRef = useRef<HTMLDivElement>(null);
   const presenceMenuRef = useRef<HTMLDivElement>(null);
-  const [pendingProjectInvites, setPendingProjectInvites] = useState<ProjectInvitation[]>([]);
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [workspacesModalOpen, setWorkspacesModalOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
@@ -128,34 +131,26 @@ export function AppShell() {
 
   const refreshProjectsRef = useRef(refreshProjects);
   refreshProjectsRef.current = refreshProjects;
-  const refreshInvitesRef = useRef(refreshInvites);
-  refreshInvitesRef.current = refreshInvites;
+  const refreshSharedProjectsRef = useRef(refreshSharedProjects);
+  refreshSharedProjectsRef.current = refreshSharedProjects;
+  const refreshProjectInvitesRef = useRef(refreshProjectInvites);
+  refreshProjectInvitesRef.current = refreshProjectInvites;
 
   useEffect(() => {
-    if (!user) {
-      setPendingProjectInvites([]);
-      return;
-    }
-    const loadProjectInvites = (fresh = false) => {
-      apiFetch<ProjectInvitation[]>('/project-invitations/pending', { fresh })
-        .then(setPendingProjectInvites)
-        .catch(() => {});
-    };
+    if (!user) return;
     const onInvitesChanged = () => {
-      loadProjectInvites(true);
-      refreshInvitesRef.current();
+      refreshProjectInvitesRef.current(true);
+      refreshSharedProjectsRef.current();
     };
-    loadProjectInvites();
     window.addEventListener('devspace:invitations-changed', onInvitesChanged);
     const unsub = subscribe((ev) => {
       if (ev.type === 'notification:new' && ev.notification?.type === 'invitation') {
-        loadProjectInvites(true);
-        refreshInvitesRef.current();
+        refreshProjectInvitesRef.current(true);
       }
       if (ev.type === 'member:added') {
-        loadProjectInvites(true);
-        refreshInvitesRef.current();
+        refreshProjectInvitesRef.current(true);
         refreshProjectsRef.current();
+        refreshSharedProjectsRef.current();
       }
     });
     return () => {
@@ -177,7 +172,7 @@ export function AppShell() {
 
   const projectMatch = location.pathname.match(/\/app\/projects\/([^/]+)/);
   const activeProjectId = projectMatch ? projectMatch[1] : null;
-  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
+  const activeProject = [...projects, ...sharedProjects].find((p) => p.id === activeProjectId) || null;
 
   const handleCreateWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -393,162 +388,205 @@ export function AppShell() {
             <NavLink
               to="/app/settings"
               className={navLinkClass}
-              title="Settings & Team"
-              aria-label="Settings & Team"
+              title="Settings"
+              aria-label="Settings"
             >
-              <Users className="w-4 h-4 shrink-0" />
-              {!collapsed && <span className="truncate">Settings &amp; Team</span>}
+              <Settings className="w-4 h-4 shrink-0" />
+              {!collapsed && <span className="truncate">Settings</span>}
             </NavLink>
           </div>
 
-          {/* Projects List */}
-          <div className="pt-2 border-t border-[var(--border-subtle)]">
-            <div
-              className={`flex items-center ${
-                collapsed ? 'justify-center' : 'justify-between px-2'
-              } mb-2 pt-2`}
-            >
-              {!collapsed && <span className="text-xs font-medium text-muted">Projects</span>}
-              <button
-                type="button"
-                onClick={() => setNewProjOpen(true)}
-                aria-label="Create project"
-                title="Create project"
-                className="p-1 rounded-md hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
+          {/* My Projects & Shared Projects List */}
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-4">
+            <div>
+              <div
+                className={`flex items-center ${
+                  collapsed ? 'justify-center' : 'justify-between px-2'
+                } mb-2 pt-2`}
               >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="space-y-1">
-              {projects.length === 0 && !collapsed && (
-                <p className="px-2.5 py-2 text-xs text-muted">No projects yet</p>
-              )}
-              {projects.map((p) => {
-                const isCurrent = p.id === activeProjectId;
-                return (
-                  <div key={p.id} className="space-y-1">
-                    <Link
-                      to={`/app/projects/${p.id}`}
-                      title={`${p.name} (${p.key})`}
-                      aria-label={p.name}
-                      className={`flex items-center ${
-                        collapsed ? 'justify-center px-1.5' : 'gap-2.5 px-2.5'
-                      } py-2 rounded-lg text-[13px] transition-colors border ${
-                        isCurrent
-                          ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-primary font-medium'
-                          : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
-                      }`}
-                    >
-                      <span
-                        className={`${
-                          collapsed
-                            ? 'w-6 h-6 text-[9px] font-mono font-bold text-white flex items-center justify-center rounded-md'
-                            : 'w-1.5 h-1.5 rounded-full'
-                        } shrink-0`}
-                        style={{ backgroundColor: p.color || '#a1a1aa' }}
+                {!collapsed && <span className="text-xs font-medium text-muted">My Projects</span>}
+                <button
+                  type="button"
+                  onClick={() => setNewProjOpen(true)}
+                  aria-label="Create project"
+                  title="Create project"
+                  className="p-1 rounded-md hover:bg-[var(--bg-hover)] text-muted hover:text-primary cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1">
+                {projects.length === 0 && !collapsed && (
+                  <p className="px-2.5 py-2 text-xs text-muted">No owned projects yet</p>
+                )}
+                {projects.map((p) => {
+                  const isCurrent = p.id === activeProjectId;
+                  return (
+                    <div key={p.id} className="space-y-1">
+                      <Link
+                        to={`/app/projects/${p.id}`}
+                        title={`${p.name} (${p.key})`}
+                        aria-label={p.name}
+                        className={`flex items-center ${
+                          collapsed ? 'justify-center px-1.5' : 'gap-2.5 px-2.5'
+                        } py-2 rounded-lg text-[13px] transition-colors border ${
+                          isCurrent
+                            ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-primary font-medium'
+                            : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+                        }`}
                       >
-                        {collapsed ? p.key.slice(0, 2) : null}
-                      </span>
-                      {!collapsed && (
-                        <>
-                          <span className="truncate flex-1">{p.name}</span>
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted">
-                            {p.key}
-                          </span>
-                        </>
-                      )}
-                    </Link>
+                        <span
+                          className={`${
+                            collapsed
+                              ? 'w-6 h-6 text-[9px] font-mono font-bold text-white flex items-center justify-center rounded-md'
+                              : 'w-1.5 h-1.5 rounded-full'
+                          } shrink-0`}
+                          style={{ backgroundColor: p.color || '#a1a1aa' }}
+                        >
+                          {collapsed ? p.key.slice(0, 2) : null}
+                        </span>
+                        {!collapsed && (
+                          <>
+                            <span className="truncate flex-1">{p.name}</span>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted">
+                              {p.key}
+                            </span>
+                          </>
+                        )}
+                      </Link>
 
-                    {isCurrent && (
-                      <div
-                        className={
-                          collapsed
-                            ? 'pt-1 space-y-1 border-t border-[var(--border-subtle)] mt-1'
-                            : 'pl-4 pr-1 py-0.5 space-y-0.5 border-l border-[var(--border-subtle)] ml-3.5'
-                        }
-                      >
-                        <NavLink
-                          to={`/app/projects/${p.id}`}
-                          end
-                          className={navLinkClass}
-                          title="Summary"
-                          aria-label="Project Summary"
+                      {isCurrent && (
+                        <div
+                          className={
+                            collapsed
+                              ? 'pt-1 space-y-1 border-t border-[var(--border-subtle)] mt-1'
+                              : 'pl-4 pr-1 py-0.5 space-y-0.5 border-l border-[var(--border-subtle)] ml-3.5'
+                          }
                         >
-                          <Terminal className="w-3.5 h-3.5 shrink-0" />
-                          {!collapsed && <span>Summary</span>}
-                        </NavLink>
-                        <NavLink
-                          to={`/app/projects/${p.id}/chat`}
-                          className={navLinkClass}
-                          title="Chat & DMs"
-                          aria-label="Project Chat"
-                        >
-                          <Hash className="w-3.5 h-3.5 shrink-0" />
-                          {!collapsed && <span>Chat &amp; DMs</span>}
-                        </NavLink>
-                        <NavLink
-                          to={`/app/projects/${p.id}/tasks`}
-                          className={navLinkClass}
-                          title="Notice Board"
-                          aria-label="Notice Board"
-                        >
-                          <Calendar className="w-3.5 h-3.5 shrink-0" />
-                          {!collapsed && <span>Notice Board</span>}
-                        </NavLink>
-                        <NavLink
-                          to={`/app/projects/${p.id}/files`}
-                          className={navLinkClass}
-                          title="Files"
-                          aria-label="Shared Files"
-                        >
-                          <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                          {!collapsed && <span>Files</span>}
-                        </NavLink>
-                        <NavLink
-                          to={`/app/projects/${p.id}/github`}
-                          className={navLinkClass}
-                          title="GitHub"
-                          aria-label="GitHub Integration"
-                        >
-                          <GitBranch className="w-3.5 h-3.5 shrink-0" />
-                          {!collapsed && <span>GitHub</span>}
-                        </NavLink>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                          <NavLink to={`/app/projects/${p.id}`} end className={navLinkClass} title="Summary" aria-label="Project Summary">
+                            <Terminal className="w-3.5 h-3.5 shrink-0" />
+                            {!collapsed && <span>Summary</span>}
+                          </NavLink>
+                          <NavLink to={`/app/projects/${p.id}/chat`} className={navLinkClass} title="Chat & DMs" aria-label="Project Chat">
+                            <Hash className="w-3.5 h-3.5 shrink-0" />
+                            {!collapsed && <span>Chat &amp; DMs</span>}
+                          </NavLink>
+                          <NavLink to={`/app/projects/${p.id}/tasks`} className={navLinkClass} title="Notice Board" aria-label="Notice Board">
+                            <Calendar className="w-3.5 h-3.5 shrink-0" />
+                            {!collapsed && <span>Notice Board</span>}
+                          </NavLink>
+                          <NavLink to={`/app/projects/${p.id}/files`} className={navLinkClass} title="Files" aria-label="Shared Files">
+                            <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                            {!collapsed && <span>Files</span>}
+                          </NavLink>
+                          <NavLink to={`/app/projects/${p.id}/github`} className={navLinkClass} title="GitHub" aria-label="GitHub Integration">
+                            <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                            {!collapsed && <span>GitHub</span>}
+                          </NavLink>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
+
+            {sharedProjects.length > 0 && (
+              <div className="pt-2 border-t border-[var(--border-subtle)]">
+                {!collapsed && (
+                  <div className="flex items-center gap-1.5 px-2 mb-2 pt-1 text-xs font-medium text-muted">
+                    <Share2 className="w-3 h-3" />
+                    <span>Shared With Me</span>
+                  </div>
+                )}
+                <div className="space-y-1">
+                  {sharedProjects.map((p) => {
+                    const isCurrent = p.id === activeProjectId;
+                    return (
+                      <div key={p.id} className="space-y-1">
+                        <Link
+                          to={`/app/projects/${p.id}`}
+                          title={`${p.name} (${p.key}) — Shared by ${p.owner_name || 'Owner'}`}
+                          aria-label={p.name}
+                          className={`flex items-center ${
+                            collapsed ? 'justify-center px-1.5' : 'gap-2.5 px-2.5'
+                          } py-2 rounded-lg text-[13px] transition-colors border ${
+                            isCurrent
+                              ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-primary font-medium'
+                              : 'border-transparent text-secondary hover:text-primary hover:bg-[var(--bg-hover)]'
+                          }`}
+                        >
+                          <span
+                            className={`${
+                              collapsed
+                                ? 'w-6 h-6 text-[9px] font-mono font-bold text-white flex items-center justify-center rounded-md'
+                                : 'w-1.5 h-1.5 rounded-full'
+                            } shrink-0`}
+                            style={{ backgroundColor: p.color || '#0ea5e9' }}
+                          >
+                            {collapsed ? p.key.slice(0, 2) : null}
+                          </span>
+                          {!collapsed && (
+                            <>
+                              <span className="truncate flex-1">{p.name}</span>
+                              <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted">
+                                {p.current_user_role_name || p.key}
+                              </span>
+                            </>
+                          )}
+                        </Link>
+
+                        {isCurrent && (
+                          <div
+                            className={
+                              collapsed
+                                ? 'pt-1 space-y-1 border-t border-[var(--border-subtle)] mt-1'
+                                : 'pl-4 pr-1 py-0.5 space-y-0.5 border-l border-[var(--border-subtle)] ml-3.5'
+                            }
+                          >
+                            <NavLink to={`/app/projects/${p.id}`} end className={navLinkClass} title="Summary" aria-label="Project Summary">
+                              <Terminal className="w-3.5 h-3.5 shrink-0" />
+                              {!collapsed && <span>Summary</span>}
+                            </NavLink>
+                            <NavLink to={`/app/projects/${p.id}/chat`} className={navLinkClass} title="Chat & DMs" aria-label="Project Chat">
+                              <Hash className="w-3.5 h-3.5 shrink-0" />
+                              {!collapsed && <span>Chat &amp; DMs</span>}
+                            </NavLink>
+                            <NavLink to={`/app/projects/${p.id}/tasks`} className={navLinkClass} title="Notice Board" aria-label="Notice Board">
+                              <Calendar className="w-3.5 h-3.5 shrink-0" />
+                              {!collapsed && <span>Notice Board</span>}
+                            </NavLink>
+                            <NavLink to={`/app/projects/${p.id}/files`} className={navLinkClass} title="Files" aria-label="Shared Files">
+                              <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                              {!collapsed && <span>Files</span>}
+                            </NavLink>
+                            <NavLink to={`/app/projects/${p.id}/github`} className={navLinkClass} title="GitHub" aria-label="GitHub Integration">
+                              <GitBranch className="w-3.5 h-3.5 shrink-0" />
+                              {!collapsed && <span>GitHub</span>}
+                            </NavLink>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
-          {(pendingInvites.length > 0 || pendingProjectInvites.length > 0) && !collapsed && (
+          {pendingProjectInvites.length > 0 && !collapsed && (
             <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-strong)] space-y-2">
-              {pendingInvites.length > 0 && (
-                <div>
-                  <div className="text-xs font-medium text-primary">
-                    {pendingInvites.length} Workspace Invite{pendingInvites.length > 1 ? 's' : ''}
-                  </div>
-                  <Link
-                    to={`/invite/${pendingInvites[0].token}`}
-                    className="text-[11px] text-secondary hover:text-primary hover:underline"
-                  >
-                    Review workspace invite →
-                  </Link>
+              <div>
+                <div className="text-xs font-medium text-primary">
+                  {pendingProjectInvites.length} Project Invite{pendingProjectInvites.length > 1 ? 's' : ''}
                 </div>
-              )}
-              {pendingProjectInvites.length > 0 && (
-                <div>
-                  <div className="text-xs font-medium text-primary">
-                    {pendingProjectInvites.length} Project Invite{pendingProjectInvites.length > 1 ? 's' : ''}
-                  </div>
-                  <Link
-                    to={`/project-invite/${pendingProjectInvites[0].token}`}
-                    className="text-[11px] text-secondary hover:text-primary hover:underline"
-                  >
-                    Join {pendingProjectInvites[0].project_name || 'project'} →
-                  </Link>
-                </div>
-              )}
+                <Link
+                  to={`/project-invite/${pendingProjectInvites[0].token}`}
+                  className="text-[11px] text-secondary hover:text-primary hover:underline"
+                >
+                  Join {pendingProjectInvites[0].project_name || 'project'} →
+                </Link>
+              </div>
             </div>
           )}
         </nav>
@@ -629,7 +667,8 @@ export function AppShell() {
                 type="button"
                 onClick={() => {
                   setPresenceMenuOpen(false);
-                  logout();
+                  void logout();
+                  navigate('/login', { replace: true });
                 }}
                 className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-[var(--danger)] hover:bg-[var(--bg-hover)] cursor-pointer text-left"
               >
@@ -783,6 +822,7 @@ export function AppShell() {
               onOpenWorkspaces={() => setWorkspacesModalOpen(true)}
               onSignOut={() => {
                 void logout();
+                navigate('/login', { replace: true });
               }}
             />
           </div>

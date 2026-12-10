@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Bell, BellRing, Check, CheckCheck } from 'lucide-react';
+import { Bell, BellRing, Check, CheckCheck, Folder, X } from 'lucide-react';
 import { apiFetch, getCachedApiData, invalidateApiCache } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
+import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
-import { NotificationItem } from '../types';
+import { NotificationItem, ProjectMember } from '../types';
 import { Avatar, Badge, Button, EmptyState, SkeletonList } from '../components/ui/Primitives';
 
 export function NotificationsPage() {
@@ -20,7 +21,10 @@ export function NotificationsPage() {
       ? window.Notification.permission
       : 'denied'
   );
+  const [actingInviteKey, setActingInviteKey] = useState<string | null>(null);
   const { pushToast } = useToast();
+  const { pendingProjectInvites, refreshProjects, refreshSharedProjects, refreshProjectInvites } =
+    useWorkspace();
   const { subscribe } = useWS();
   const navigate = useNavigate();
 
@@ -95,70 +99,262 @@ export function NotificationsPage() {
   const unreadItems = items.filter((i) => !i.is_read);
   const readItems = items.filter((i) => i.is_read);
 
-  const renderItem = (n: NotificationItem) => (
-    <div
-      key={n.id}
-      className={`p-4 flex items-start justify-between gap-4 transition-colors ${
-        n.is_read ? 'opacity-75' : 'bg-[var(--accent-soft)]/30'
-      }`}
-    >
-      <div className="flex items-start gap-3 flex-1 min-w-0">
-        {n.actor && (
-          <Link
-            to={`/profile/${encodeURIComponent(n.actor.username)}`}
-            title={`View ${n.actor.full_name}'s profile`}
-            className="shrink-0 mt-0.5 hover:opacity-85 transition-opacity"
-          >
-            <Avatar
-              name={n.actor.full_name}
-              avatarUrl={n.actor.avatar_url}
-              size="sm"
-            />
-          </Link>
-        )}
+  const extractToken = (n: NotificationItem): string | null => {
+    if (n.invitation?.token) return n.invitation.token;
+    if (n.link && n.link.includes('/project-invite/')) {
+      return n.link.split('/project-invite/')[1].split('?')[0].replace(/\/+$/, '') || null;
+    }
+    return null;
+  };
 
-        <div className="flex-1 min-w-0">
-          <button
-            type="button"
-            onClick={() => markRead(n.id, n.link)}
-            className="text-left w-full cursor-pointer"
-          >
-            <div className="flex flex-wrap items-center gap-2 mb-1">
-              {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
-              <span className="text-sm font-semibold text-primary">{n.title}</span>
-              <Badge className="capitalize">{n.type.replace('_', ' ')}</Badge>
-            </div>
-            <p className="text-xs text-secondary leading-relaxed">{n.body}</p>
-          </button>
+  const handleInviteDecision = async (
+    n: NotificationItem,
+    token: string,
+    action: 'accept' | 'decline',
+    projectName: string
+  ) => {
+    setActingInviteKey(n.id);
+    try {
+      if (action === 'accept') {
+        const pm = await apiFetch<ProjectMember>(`/project-invitations/${token}/accept`, {
+          method: 'POST',
+        });
+        await Promise.all([
+          refreshProjects(),
+          refreshSharedProjects(),
+          refreshProjectInvites(true),
+        ]);
+        invalidateApiCache('/notifications');
+        setItems((prev) =>
+          prev.map((x) =>
+            x.id === n.id
+              ? {
+                  ...x,
+                  is_read: true,
+                  invitation: x.invitation
+                    ? { ...x.invitation, status: 'accepted' }
+                    : undefined,
+                }
+              : x
+          )
+        );
+        window.dispatchEvent(new Event('devspace:notifications-changed'));
+        window.dispatchEvent(new Event('devspace:invitations-changed'));
+        pushToast(`Joined ${projectName} as ${pm.role_name || pm.role}!`, 'success');
+        navigate(`/app/projects/${pm.project_id}`);
+      } else {
+        await apiFetch(`/project-invitations/${token}/decline`, { method: 'POST' });
+        await refreshProjectInvites(true);
+        invalidateApiCache('/notifications');
+        setItems((prev) =>
+          prev.map((x) =>
+            x.id === n.id
+              ? {
+                  ...x,
+                  is_read: true,
+                  invitation: x.invitation
+                    ? { ...x.invitation, status: 'rejected' }
+                    : undefined,
+                }
+              : x
+          )
+        );
+        window.dispatchEvent(new Event('devspace:notifications-changed'));
+        window.dispatchEvent(new Event('devspace:invitations-changed'));
+        pushToast(`Declined invitation to ${projectName}`, 'info');
+      }
+    } catch (err: any) {
+      pushToast(err.message || `Could not ${action} invitation`, 'error');
+    } finally {
+      setActingInviteKey(null);
+    }
+  };
 
-          <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono text-muted tabular-nums">
-            {n.actor && (
+  const renderItem = (n: NotificationItem) => {
+    if (n.type === 'invitation') {
+      const token = extractToken(n);
+      const pendingMatch = token
+        ? pendingProjectInvites.find((inv) => inv.token === token)
+        : undefined;
+      const invMeta = n.invitation;
+      const effectiveStatus = pendingMatch ? 'pending' : invMeta?.status || (pendingMatch ? 'pending' : null);
+      const inviter = pendingMatch?.inviter || n.actor;
+      const inviterName = inviter?.full_name || 'Project Admin';
+      const inviterEmail = inviter?.email;
+      const projectName =
+        pendingMatch?.project_name ||
+        invMeta?.project_name ||
+        n.title.replace(/^Project invitation:\s*/i, '').trim() ||
+        'Shared Project';
+      const roleName = pendingMatch?.role_name || invMeta?.role_name;
+      const invitedAt = pendingMatch?.created_at || invMeta?.created_at || n.created_at;
+
+      return (
+        <div
+          key={n.id}
+          className={`p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors ${
+            n.is_read ? 'opacity-80' : 'bg-[var(--accent-soft)]/30'
+          }`}
+        >
+          <div className="flex items-start gap-3 flex-1 min-w-0">
+            {inviter?.username ? (
               <Link
-                to={`/profile/${encodeURIComponent(n.actor.username)}`}
-                className="text-secondary hover:text-primary hover:underline"
+                to={`/profile/${encodeURIComponent(inviter.username)}`}
+                title={`View ${inviterName}'s profile`}
+                className="shrink-0 mt-0.5 hover:opacity-85 transition-opacity"
               >
-                @{n.actor.username}
+                <Avatar name={inviterName} avatarUrl={inviter.avatar_url} size="sm" />
               </Link>
+            ) : (
+              <Avatar name={inviterName} size="sm" className="shrink-0 mt-0.5" />
             )}
-            {n.actor && <span>·</span>}
-            <span>{new Date(n.created_at).toLocaleString()}</span>
+
+            <div className="flex-1 min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
+                <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary">
+                  <Folder className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                  {projectName}
+                </span>
+                {roleName && <Badge tone="accent">{roleName}</Badge>}
+                {effectiveStatus && effectiveStatus !== 'pending' && (
+                  <Badge
+                    tone={effectiveStatus === 'accepted' ? 'success' : 'neutral'}
+                    className="capitalize"
+                  >
+                    {effectiveStatus === 'rejected' ? 'Declined' : effectiveStatus}
+                  </Badge>
+                )}
+              </div>
+
+              <p className="text-xs text-secondary leading-relaxed">
+                <span className="text-primary font-medium">{inviterName}</span> invited you to join
+                the project <span className="text-primary font-medium">{projectName}</span>
+                {roleName ? ` as ${roleName}` : ''}.
+              </p>
+
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted">
+                <span>
+                  Invited by <span className="text-secondary font-medium">{inviterName}</span>
+                </span>
+                {inviterEmail && (
+                  <>
+                    <span>·</span>
+                    <span className="font-mono truncate">{inviterEmail}</span>
+                  </>
+                )}
+                <span>·</span>
+                <span className="font-mono tabular-nums">
+                  {new Date(invitedAt).toLocaleString()}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            {token && effectiveStatus === 'pending' ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={actingInviteKey === n.id}
+                  onClick={() => handleInviteDecision(n, token, 'decline', projectName)}
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Decline
+                </Button>
+                <Button
+                  size="sm"
+                  loading={actingInviteKey === n.id}
+                  onClick={() => handleInviteDecision(n, token, 'accept', projectName)}
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Accept
+                </Button>
+              </>
+            ) : (
+              !n.is_read && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => markRead(n.id)}
+                  title="Mark as read"
+                  aria-label="Mark notification as read"
+                >
+                  <Check className="w-4 h-4" />
+                </Button>
+              )
+            )}
           </div>
         </div>
-      </div>
+      );
+    }
 
-      {!n.is_read && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => markRead(n.id)}
-          title="Mark as read"
-          aria-label="Mark notification as read"
-        >
-          <Check className="w-4 h-4" />
-        </Button>
-      )}
-    </div>
-  );
+    return (
+      <div
+        key={n.id}
+        className={`p-4 flex items-start justify-between gap-4 transition-colors ${
+          n.is_read ? 'opacity-75' : 'bg-[var(--accent-soft)]/30'
+        }`}
+      >
+        <div className="flex items-start gap-3 flex-1 min-w-0">
+          {n.actor && (
+            <Link
+              to={`/profile/${encodeURIComponent(n.actor.username)}`}
+              title={`View ${n.actor.full_name}'s profile`}
+              className="shrink-0 mt-0.5 hover:opacity-85 transition-opacity"
+            >
+              <Avatar
+                name={n.actor.full_name}
+                avatarUrl={n.actor.avatar_url}
+                size="sm"
+              />
+            </Link>
+          )}
+
+          <div className="flex-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => markRead(n.id, n.link)}
+              className="text-left w-full cursor-pointer"
+            >
+              <div className="flex flex-wrap items-center gap-2 mb-1">
+                {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
+                <span className="text-sm font-semibold text-primary">{n.title}</span>
+                <Badge className="capitalize">{n.type.replace('_', ' ')}</Badge>
+              </div>
+              <p className="text-xs text-secondary leading-relaxed">{n.body}</p>
+            </button>
+
+            <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono text-muted tabular-nums">
+              {n.actor && (
+                <Link
+                  to={`/profile/${encodeURIComponent(n.actor.username)}`}
+                  className="text-secondary hover:text-primary hover:underline"
+                >
+                  @{n.actor.username}
+                </Link>
+              )}
+              {n.actor && <span>·</span>}
+              <span>{new Date(n.created_at).toLocaleString()}</span>
+            </div>
+          </div>
+        </div>
+
+        {!n.is_read && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => markRead(n.id)}
+            title="Mark as read"
+            aria-label="Mark notification as read"
+          >
+            <Check className="w-4 h-4" />
+          </Button>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div className="px-6 sm:px-10 py-6 sm:py-8 max-w-4xl mx-auto space-y-6">

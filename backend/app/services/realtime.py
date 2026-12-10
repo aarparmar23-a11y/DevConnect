@@ -40,7 +40,25 @@ def broadcast_project_event(
     dispatch_ws(ws_manager.broadcast_to_room, f"project:{project_id}", payload)
 
 
-def push_notification_ws(notif: Notification, actor: Optional[User] = None) -> None:
+def push_notification_ws(
+    notif: Notification,
+    actor: Optional[User] = None,
+    invitation: Any = None,
+    project_name: Optional[str] = None,
+) -> None:
+    invitation_payload = None
+    if invitation is not None:
+        invitation_payload = {
+            "id": invitation.id,
+            "project_id": invitation.project_id,
+            "project_name": project_name,
+            "role_name": invitation.role_name,
+            "token": invitation.token,
+            "status": invitation.status,
+            "inviter_id": invitation.inviter_id,
+            "created_at": invitation.created_at.isoformat() if invitation.created_at else None,
+            "expires_at": invitation.expires_at.isoformat() if invitation.expires_at else None,
+        }
     payload = {
         "type": "notification:new",
         "notification": {
@@ -67,6 +85,7 @@ def push_notification_ws(notif: Notification, actor: Optional[User] = None) -> N
             "title": notif.title,
             "body": notif.body,
             "link": notif.link,
+            "invitation": invitation_payload,
             "is_read": notif.is_read,
             "created_at": notif.created_at.isoformat() if notif.created_at else None,
         },

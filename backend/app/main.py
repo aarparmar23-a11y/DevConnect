@@ -9,18 +9,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import inspect, text
+from sqlalchemy.orm import Session
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
-from app.core.deps import get_effective_project_context, get_workspace_membership
+from app.core.deps import get_effective_project_context, get_workspace_membership, require_workspace_owner, verify_project_access
 from app.core.logging import logger
 from app.core.security import decode_token
 from app.db.seed import seed_demo_data
 from app.db.session import SessionLocal, engine
 from app.models import Base
 from app.models.chat import Channel, DirectMessageThread
+from app.models.project import Project, ProjectMember
 from app.models.user import User, UserPresence
-from app.models.workspace import WorkspaceMember
+from app.models.workspace import Workspace, WorkspaceMember
 from app.services.websocket import ws_manager
 
 settings = get_settings()
@@ -169,7 +171,7 @@ def get_workspace_presence(workspace_id: str, token: str = Query(...)):
     statuses: dict[str, str] = {}
     db = SessionLocal()
     try:
-        get_workspace_membership(db, workspace_id, user_id)
+        require_workspace_owner(db, workspace_id, user_id)
         rows = (
             db.query(
                 User.id,
@@ -177,13 +179,53 @@ def get_workspace_presence(workspace_id: str, token: str = Query(...)):
                 UserPresence.manual_status,
                 UserPresence.is_online,
             )
-            .join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+            .join(Workspace, Workspace.owner_id == User.id)
             .outerjoin(UserPresence, UserPresence.user_id == User.id)
-            .filter(WorkspaceMember.workspace_id == workspace_id)
+            .filter(Workspace.id == workspace_id)
             .all()
         )
         for uid, u_status, manual_status, pres_online in rows:
-            if uid in online_set:
+            if uid in online_set or uid in ws_manager.user_connections:
+                statuses[uid] = manual_status or u_status or "online"
+            else:
+                statuses[uid] = "offline" if not pres_online else (u_status or "online")
+    finally:
+        db.close()
+
+    return {"online_user_ids": online_ids, "statuses": statuses}
+
+
+@app.get(f"{settings.API_V1_PREFIX}/projects/{{project_id}}/presence")
+def get_project_presence(project_id: str, token: str = Query(...)):
+    try:
+        payload = decode_token(token, expected_type="access")
+        user_id = payload.get("sub")
+        if not user_id:
+            raise HTTPException(status_code=401, detail="Invalid token")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    db = SessionLocal()
+    try:
+        verify_project_access(db, project_id, user_id)
+        rows = (
+            db.query(
+                User.id,
+                User.presence_status,
+                UserPresence.manual_status,
+                UserPresence.is_online,
+            )
+            .join(ProjectMember, ProjectMember.user_id == User.id)
+            .outerjoin(UserPresence, UserPresence.user_id == User.id)
+            .filter(ProjectMember.project_id == project_id)
+            .all()
+        )
+        statuses: dict[str, str] = {}
+        online_ids: list[str] = []
+        for uid, u_status, manual_status, pres_online in rows:
+            connected_now = uid in ws_manager.user_connections
+            if connected_now:
+                online_ids.append(uid)
                 statuses[uid] = manual_status or u_status or "online"
             else:
                 statuses[uid] = "offline" if not pres_online else (u_status or "online")
@@ -221,15 +263,33 @@ def _can_join_ws_room(user_id: str, room: str) -> bool:
         db.close()
 
 
-def _persist_ws_connect_presence(user_id: str) -> tuple[list[str], str, str] | None:
+def _get_project_collaborator_ids(db: Session, user_id: str) -> list[str]:
+    proj_ids = [
+        r[0]
+        for r in db.query(ProjectMember.project_id)
+        .filter(ProjectMember.user_id == user_id)
+        .all()
+    ]
+    if not proj_ids:
+        return []
+    peers = {
+        r[0]
+        for r in db.query(ProjectMember.user_id)
+        .filter(ProjectMember.project_id.in_(proj_ids), ProjectMember.user_id != user_id)
+        .all()
+    }
+    return list(peers)
+
+
+def _persist_ws_connect_presence(user_id: str) -> tuple[list[str], str, str, list[str]] | None:
     db = SessionLocal()
     try:
         user = db.get(User, user_id)
         if not user or not user.is_active:
             return None
         ws_ids = [
-            m.workspace_id
-            for m in db.query(WorkspaceMember).filter(WorkspaceMember.user_id == user_id).all()
+            w.id
+            for w in db.query(Workspace).filter(Workspace.owner_id == user_id).all()
         ]
         now = datetime.now(timezone.utc)
         pres = db.get(UserPresence, user_id)
@@ -247,22 +307,23 @@ def _persist_ws_connect_presence(user_id: str) -> tuple[list[str], str, str] | N
         effective = pres.manual_status if pres.manual_status in ("online", "away", "busy", "dnd", "offline") else "online"
         user.presence_status = effective
         user_name = user.full_name
+        collaborators = _get_project_collaborator_ids(db, user_id)
         db.commit()
-        return ws_ids, user_name, effective
+        return ws_ids, user_name, effective, collaborators
     finally:
         db.close()
 
 
-def _persist_ws_status_change(user_id: str, new_status: str) -> list[str]:
+def _persist_ws_status_change(user_id: str, new_status: str) -> tuple[list[str], list[str]]:
     if new_status == "idle":
         new_status = "away"
     if new_status not in ("online", "away", "busy", "dnd", "offline"):
-        return []
+        return [], []
     db = SessionLocal()
     try:
         user = db.get(User, user_id)
         if not user:
-            return []
+            return [], []
         now = datetime.now(timezone.utc)
         pres = db.get(UserPresence, user_id)
         if not pres:
@@ -279,11 +340,12 @@ def _persist_ws_status_change(user_id: str, new_status: str) -> list[str]:
             pres.is_online = new_status != "offline"
         user.presence_status = new_status
         ws_ids = [
-            m.workspace_id
-            for m in db.query(WorkspaceMember).filter(WorkspaceMember.user_id == user_id).all()
+            w.id
+            for w in db.query(Workspace).filter(Workspace.owner_id == user_id).all()
         ]
+        collaborators = _get_project_collaborator_ids(db, user_id)
         db.commit()
-        return ws_ids
+        return ws_ids, collaborators
     finally:
         db.close()
 
@@ -320,10 +382,21 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)):
     if not conn_info:
         await websocket.close(code=4001)
         return
-    ws_ids, user_name, initial_status = conn_info
+    ws_ids, user_name, initial_status, collaborators = conn_info
 
     try:
         await ws_manager.connect(websocket, user_id, ws_ids, status=initial_status)
+        if collaborators:
+            pres_pkt = {
+                "type": "presence:update",
+                "user_id": user_id,
+                "status": initial_status,
+                "is_online": initial_status != "offline",
+            }
+            await asyncio.gather(
+                *(ws_manager.send_to_user(cid, pres_pkt) for cid in collaborators),
+                return_exceptions=True,
+            )
         await websocket.send_json({"type": "connected", "user_id": user_id, "status": initial_status})
         while True:
             data = await websocket.receive_json()
@@ -338,23 +411,17 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(...)):
                 await ws_manager.leave_room(websocket, room)
             elif event == "presence:status" and isinstance(data.get("status"), str):
                 new_st = "away" if data["status"] == "idle" else data["status"]
-                target_ws_ids = _persist_ws_status_change(user_id, new_st)
-                if target_ws_ids:
-                    await asyncio.gather(
-                        *(
-                            ws_manager.broadcast_to_workspace(
-                                wid,
-                                {
-                                    "type": "presence:update",
-                                    "user_id": user_id,
-                                    "status": new_st,
-                                    "is_online": new_st != "offline",
-                                },
-                            )
-                            for wid in target_ws_ids
-                        ),
-                        return_exceptions=True,
-                    )
+                target_ws_ids, target_collabs = _persist_ws_status_change(user_id, new_st)
+                pres_pkt = {
+                    "type": "presence:update",
+                    "user_id": user_id,
+                    "status": new_st,
+                    "is_online": new_st != "offline",
+                }
+                coros = [ws_manager.broadcast_to_workspace(wid, pres_pkt) for wid in target_ws_ids]
+                coros.extend(ws_manager.send_to_user(cid, pres_pkt) for cid in target_collabs)
+                if coros:
+                    await asyncio.gather(*coros, return_exceptions=True)
             elif event == "presence:heartbeat":
                 now_mono = time.monotonic()
                 if now_mono - _last_heartbeat_persist.get(user_id, 0.0) >= 90.0:

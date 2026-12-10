@@ -45,6 +45,12 @@ def get_current_user(
 def get_workspace_membership(
     db: Session, workspace_id: str, user_id: str
 ) -> WorkspaceMember:
+    workspace = db.get(Workspace, workspace_id)
+    if not workspace or workspace.owner_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this workspace",
+        )
     membership = (
         db.query(WorkspaceMember)
         .filter(
@@ -54,35 +60,26 @@ def get_workspace_membership(
         .first()
     )
     if not membership:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this workspace",
+        membership = WorkspaceMember(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            role="owner",
         )
+        db.add(membership)
+        db.flush()
     return membership
 
 
 def require_workspace_admin(
     db: Session, workspace_id: str, user_id: str
 ) -> WorkspaceMember:
-    membership = get_workspace_membership(db, workspace_id, user_id)
-    if membership.role not in ("owner", "admin"):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Workspace admin or owner role required",
-        )
-    return membership
+    return require_workspace_owner(db, workspace_id, user_id)
 
 
 def require_workspace_owner(
     db: Session, workspace_id: str, user_id: str
 ) -> WorkspaceMember:
-    membership = get_workspace_membership(db, workspace_id, user_id)
-    if membership.role != "owner":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Workspace owner role required",
-        )
-    return membership
+    return get_workspace_membership(db, workspace_id, user_id)
 
 
 def get_project_or_404(db: Session, project_id: str) -> Project:
@@ -99,7 +96,7 @@ def get_workspace_or_404(db: Session, workspace_id: str) -> Workspace:
     return workspace
 
 
-def verify_project_access(db: Session, project_id: str, user_id: str) -> tuple[Project, WorkspaceMember]:
+def verify_project_access(db: Session, project_id: str, user_id: str) -> tuple[Project, Optional[WorkspaceMember]]:
     project, ws_member, _, _, allowed = get_effective_project_context(db, project_id, user_id)
     if "view_project" not in allowed:
         raise HTTPException(

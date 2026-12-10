@@ -48,7 +48,7 @@ const CONTRIBUTOR_FALLBACK_PERMISSIONS: readonly string[] = [
  */
 export function resolveProjectPermissions(
   project: Project | null | undefined,
-  activeWorkspace?: Workspace | null
+  _activeWorkspace?: Workspace | null
 ): { perms: Set<string>; isLegacyBackend: boolean } {
   if (!project) {
     return { perms: new Set<string>(), isLegacyBackend: false };
@@ -59,11 +59,8 @@ export function resolveProjectPermissions(
       isLegacyBackend: false,
     };
   }
-  const isAdminOrOwner =
-    activeWorkspace?.current_user_role === 'owner' ||
-    activeWorkspace?.current_user_role === 'admin';
   return {
-    perms: new Set(isAdminOrOwner ? ALL_PROJECT_PERMISSIONS : CONTRIBUTOR_FALLBACK_PERMISSIONS),
-    isLegacyBackend: true,
+    perms: new Set<string>(),
+    isLegacyBackend: false,
   };
 }

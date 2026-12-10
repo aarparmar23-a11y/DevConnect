@@ -287,6 +287,18 @@ class LinkedRepoOut(BaseModel):
 
 
 # --- Notifications & Search ---
+class NotificationInvitationOut(BaseModel):
+    id: str
+    project_id: str
+    project_name: Optional[str] = None
+    role_name: str
+    token: str
+    status: str
+    inviter_id: Optional[str] = None
+    created_at: datetime
+    expires_at: Optional[datetime] = None
+
+
 class NotificationOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -300,6 +312,7 @@ class NotificationOut(BaseModel):
     title: str
     body: str
     link: Optional[str] = None
+    invitation: Optional[NotificationInvitationOut] = None
     is_read: bool
     created_at: datetime
 

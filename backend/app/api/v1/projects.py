@@ -10,6 +10,7 @@ from app.core.deps import (
     get_workspace_membership,
     require_project_permission,
     require_workspace_admin,
+    require_workspace_owner,
     verify_project_access,
 )
 from app.db.session import get_db
@@ -72,6 +73,10 @@ def _serialize_project(
             perms = sorted(allowed)
         except HTTPException:
             pass
+    ws = p.workspace if "workspace" in p.__dict__ and p.workspace is not None else db.get(Workspace, p.workspace_id)
+    owner_id = (ws.owner_id if ws else None) or p.created_by_id
+    owner_user = db.get(User, owner_id) if owner_id else None
+    is_shared = bool(user_id and owner_id and owner_id != user_id)
     return ProjectOut(
         id=p.id,
         workspace_id=p.workspace_id,
@@ -82,6 +87,11 @@ def _serialize_project(
         color=p.color,
         status=p.status,
         created_by_id=p.created_by_id,
+        owner_id=owner_id,
+        owner_name=owner_user.full_name if owner_user else None,
+        owner_username=owner_user.username if owner_user else None,
+        owner_avatar_url=owner_user.avatar_url if owner_user else None,
+        is_shared=is_shared,
         created_at=p.created_at,
         updated_at=p.updated_at,
         member_count=member_count,
@@ -93,53 +103,15 @@ def _serialize_project(
     )
 
 
-@router.get("/workspaces/{workspace_id}/projects", response_model=List[ProjectOut])
-def list_projects(
-    workspace_id: str,
-    include_readme: bool = Query(default=False),
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    ws_member = (
-        db.query(WorkspaceMember)
-        .options(joinedload(WorkspaceMember.workspace))
-        .filter(
-            WorkspaceMember.workspace_id == workspace_id,
-            WorkspaceMember.user_id == current_user.id,
-        )
-        .first()
-    )
-    if not ws_member:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have access to this workspace",
-        )
-    workspace = ws_member.workspace
-    proj_query = db.query(Project).filter(Project.workspace_id == workspace_id)
-    if not include_readme:
-        proj_query = proj_query.options(defer(Project.readme))
-    projects = proj_query.order_by(Project.created_at.desc()).all()
+def _serialize_projects_batch(
+    db: Session,
+    projects: list[Project],
+    current_user_id: str,
+    include_readme: bool = False,
+) -> List[ProjectOut]:
     if not projects:
         return []
-
-    if ws_member.role in ("owner", "admin"):
-        visible_projects = projects
-    else:
-        member_proj_ids = {
-            row[0]
-            for row in db.query(ProjectMember.project_id)
-            .filter(
-                ProjectMember.project_id.in_([p.id for p in projects]),
-                ProjectMember.user_id == current_user.id,
-            )
-            .all()
-        }
-        visible_projects = [p for p in projects if p.id in member_proj_ids]
-
-    if not visible_projects:
-        return []
-
-    vis_ids = [p.id for p in visible_projects]
+    vis_ids = [p.id for p in projects]
     member_counts = dict(
         db.query(ProjectMember.project_id, func.count(ProjectMember.id))
         .filter(ProjectMember.project_id.in_(vis_ids))
@@ -159,33 +131,131 @@ def list_projects(
         .all()
     )
     ctx_map = get_effective_project_context_batch(
-        db, visible_projects, ws_member, workspace, current_user.id
+        db, projects, None, None, current_user_id
+    )
+    owner_ids = {
+        (p.workspace.owner_id if p.workspace else None) or p.created_by_id
+        for p in projects
+    }
+    owner_ids.discard(None)
+    owners_by_id = (
+        {u.id: u for u in db.query(User).filter(User.id.in_(owner_ids)).all()}
+        if owner_ids
+        else {}
     )
     if db.new or db.dirty:
         db.commit()
 
-    return [
-        ProjectOut(
-            id=p.id,
-            workspace_id=p.workspace_id,
-            name=p.name,
-            key=p.key,
-            description=p.description,
-            readme=p.readme if include_readme else None,
-            color=p.color,
-            status=p.status,
-            created_by_id=p.created_by_id,
-            created_at=p.created_at,
-            updated_at=p.updated_at,
-            member_count=member_counts.get(p.id, 0),
-            task_count=task_counts.get(p.id, 0),
-            channel_count=channel_counts.get(p.id, 0),
-            current_user_role_name=ctx_map[p.id][0].name if ctx_map[p.id][0] else None,
-            current_user_role_color=ctx_map[p.id][0].color if ctx_map[p.id][0] else None,
-            current_user_permissions=sorted(ctx_map[p.id][1]),
+    out: List[ProjectOut] = []
+    for p in projects:
+        owner_id = (p.workspace.owner_id if p.workspace else None) or p.created_by_id
+        owner_user = owners_by_id.get(owner_id) if owner_id else None
+        out.append(
+            ProjectOut(
+                id=p.id,
+                workspace_id=p.workspace_id,
+                name=p.name,
+                key=p.key,
+                description=p.description,
+                readme=p.readme if include_readme else None,
+                color=p.color,
+                status=p.status,
+                created_by_id=p.created_by_id,
+                owner_id=owner_id,
+                owner_name=owner_user.full_name if owner_user else None,
+                owner_username=owner_user.username if owner_user else None,
+                owner_avatar_url=owner_user.avatar_url if owner_user else None,
+                is_shared=bool(owner_id and owner_id != current_user_id),
+                created_at=p.created_at,
+                updated_at=p.updated_at,
+                member_count=member_counts.get(p.id, 0),
+                task_count=task_counts.get(p.id, 0),
+                channel_count=channel_counts.get(p.id, 0),
+                current_user_role_name=ctx_map[p.id][0].name if ctx_map[p.id][0] else None,
+                current_user_role_color=ctx_map[p.id][0].color if ctx_map[p.id][0] else None,
+                current_user_permissions=sorted(ctx_map[p.id][1]),
+            )
         )
-        for p in visible_projects
+    return out
+
+
+@router.get("/projects", response_model=List[ProjectOut])
+def list_my_accessible_projects(
+    scope: str = Query(default="all", pattern=r"^(all|owned|shared)$"),
+    include_readme: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    from sqlalchemy import or_
+
+    owned_ws_ids = [
+        row[0]
+        for row in db.query(Workspace.id).filter(Workspace.owner_id == current_user.id).all()
     ]
+    pm_proj_ids = [
+        row[0]
+        for row in db.query(ProjectMember.project_id)
+        .filter(ProjectMember.user_id == current_user.id)
+        .all()
+    ]
+    proj_query = db.query(Project).options(joinedload(Project.workspace))
+    if not include_readme:
+        proj_query = proj_query.options(defer(Project.readme))
+
+    if scope == "owned":
+        conds = []
+        if owned_ws_ids:
+            conds.append(Project.workspace_id.in_(owned_ws_ids))
+        conds.append(Project.created_by_id == current_user.id)
+        proj_query = proj_query.filter(or_(*conds))
+    elif scope == "shared":
+        if not pm_proj_ids:
+            return []
+        proj_query = proj_query.filter(
+            Project.id.in_(pm_proj_ids),
+            Project.created_by_id != current_user.id,
+            ~Project.workspace_id.in_(owned_ws_ids) if owned_ws_ids else True,
+        )
+    else:
+        conds = [Project.created_by_id == current_user.id]
+        if owned_ws_ids:
+            conds.append(Project.workspace_id.in_(owned_ws_ids))
+        if pm_proj_ids:
+            conds.append(Project.id.in_(pm_proj_ids))
+        proj_query = proj_query.filter(or_(*conds))
+
+    projects = proj_query.order_by(Project.created_at.desc()).all()
+    return _serialize_projects_batch(db, projects, current_user.id, include_readme=include_readme)
+
+
+@router.get("/projects/shared", response_model=List[ProjectOut])
+def list_shared_projects(
+    include_readme: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return list_my_accessible_projects(
+        scope="shared", include_readme=include_readme, db=db, current_user=current_user
+    )
+
+
+@router.get("/workspaces/{workspace_id}/projects", response_model=List[ProjectOut])
+def list_projects(
+    workspace_id: str,
+    include_readme: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    require_workspace_owner(db, workspace_id, current_user.id)
+    proj_query = (
+        db.query(Project)
+        .options(joinedload(Project.workspace))
+        .filter(Project.workspace_id == workspace_id)
+    )
+    if not include_readme:
+        proj_query = proj_query.options(defer(Project.readme))
+    projects = proj_query.order_by(Project.created_at.desc()).all()
+    return _serialize_projects_batch(db, projects, current_user.id, include_readme=include_readme)
 
 
 @router.post("/workspaces/{workspace_id}/projects", response_model=ProjectOut, status_code=status.HTTP_201_CREATED)
@@ -195,7 +265,9 @@ def create_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    get_workspace_membership(db, workspace_id, current_user.id)
+    from app.core.deps import require_workspace_owner
+
+    require_workspace_owner(db, workspace_id, current_user.id)
 
     proj = Project(
         workspace_id=workspace_id,
@@ -210,24 +282,15 @@ def create_project(
     db.flush()
 
     roles_by_slug = ensure_project_default_roles(db, proj.id)
-
-    # Add workspace members to the newly created project with default role hierarchy
-    ws_members = db.query(WorkspaceMember).filter(WorkspaceMember.workspace_id == workspace_id).all()
-    for m in ws_members:
-        if m.user_id == current_user.id:
-            role_obj = roles_by_slug["owner"]
-        elif m.role in ("owner", "admin"):
-            role_obj = roles_by_slug["admin"]
-        else:
-            role_obj = roles_by_slug["developer"]
-        db.add(
-            ProjectMember(
-                project_id=proj.id,
-                user_id=m.user_id,
-                role=role_obj.slug,
-                role_id=role_obj.id,
-            )
+    owner_role = roles_by_slug["owner"]
+    db.add(
+        ProjectMember(
+            project_id=proj.id,
+            user_id=current_user.id,
+            role=owner_role.slug,
+            role_id=owner_role.id,
         )
+    )
 
     # Default #general channel & default labels
     db.add(
@@ -314,8 +377,17 @@ def delete_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _ = verify_project_access(db, project_id, current_user.id)
-    require_workspace_admin(db, proj.workspace_id, current_user.id)
+    proj, _, _, role, _ = get_effective_project_context(db, project_id, current_user.id)
+    is_owner = (
+        role.is_owner
+        or proj.created_by_id == current_user.id
+        or (proj.workspace and proj.workspace.owner_id == current_user.id)
+    )
+    if not is_owner:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the project owner can delete this project",
+        )
     db.delete(proj)
     db.commit()
 
@@ -371,12 +443,13 @@ def add_project_member(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _, _, actor_role, _ = require_project_permission(
+    proj, _, _, actor_role, allowed = require_project_permission(
         db, project_id, current_user.id, "invite_members"
     )
 
-    # Ensure user belongs to workspace
-    get_workspace_membership(db, proj.workspace_id, payload.user_id)
+    target_user = db.get(User, payload.user_id)
+    if not target_user or not target_user.is_active:
+        raise HTTPException(status_code=404, detail="Target user not found")
     roles_by_slug = ensure_project_default_roles(db, project_id)
     role_obj: Optional[ProjectRole] = None
     if payload.role_id:
@@ -384,10 +457,10 @@ def add_project_member(
         if not role_obj or role_obj.project_id != project_id:
             raise HTTPException(status_code=404, detail="Role not found")
     else:
-        req_slug = (payload.role or "member").strip().lower()
+        req_slug = (payload.role or "editor").strip().lower()
         if req_slug == "lead":
             req_slug = "admin"
-        role_obj = roles_by_slug.get(req_slug) or roles_by_slug["member"]
+        role_obj = roles_by_slug.get(req_slug) or roles_by_slug.get("editor") or roles_by_slug["member"]
 
     if (role_obj.is_owner or get_role_permission_map(db, role_obj).get("manage_roles")) and not actor_role.is_owner:
         raise HTTPException(
@@ -401,6 +474,20 @@ def add_project_member(
         .first()
     )
     if existing:
+        if "manage_roles" not in allowed and not actor_role.is_owner:
+            raise HTTPException(
+                status_code=403,
+                detail="Permission denied: 'manage_roles' is required to update an existing member's role",
+            )
+        if payload.user_id == current_user.id and not actor_role.is_owner:
+            raise HTTPException(status_code=403, detail="You cannot modify your own role")
+        existing_ws = db.get(Workspace, proj.workspace_id)
+        is_target_owner = (
+            (existing_ws and existing_ws.owner_id == payload.user_id)
+            or proj.created_by_id == payload.user_id
+        )
+        if is_target_owner and not role_obj.is_owner:
+            raise HTTPException(status_code=403, detail="Cannot demote the project owner")
         existing.role = role_obj.slug
         existing.role_id = role_obj.id
         pm = existing

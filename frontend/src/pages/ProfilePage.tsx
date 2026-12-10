@@ -568,7 +568,7 @@ export function ProfilePage() {
             <section className="surface-card rounded-xl p-5 space-y-3.5">
               <div className="flex items-center justify-between">
                 <h2 className="kicker">
-                  {profile.is_self ? 'Current Workspace' : 'Shared Workspaces'}
+                  {profile.is_self ? 'Current Workspace' : 'Private Workspace'}
                 </h2>
                 <span className="text-[10px] font-mono text-muted tabular-nums">
                   {profile.workspaces.length}
@@ -611,7 +611,11 @@ export function ProfilePage() {
                   )}
                 </div>
               ) : (
-                <p className="text-xs text-muted">No shared workspaces visible.</p>
+                <p className="text-xs text-muted">
+                  {profile.is_self
+                    ? 'No workspace selected.'
+                    : 'Private workspaces are isolated. Shared collaboration appears under Projects.'}
+                </p>
               )}
             </section>
           </div>

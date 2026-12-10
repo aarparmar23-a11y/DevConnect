@@ -154,7 +154,7 @@ export function ChatPage() {
   const { projectId, threadId } = useParams<{ projectId?: string; threadId?: string }>();
   const { user } = useAuth();
   const { activeWorkspace, members } = useWorkspace();
-  const { getUserPresence, sendEvent, joinRoom, leaveRoom, subscribe } = useWS();
+  const { getUserPresence, refreshProjectPresence, sendEvent, joinRoom, leaveRoom, subscribe } = useWS();
   const { pushToast } = useToast();
 
   // Backend entities
@@ -388,6 +388,12 @@ export function ChatPage() {
     })();
 
   useEffect(() => {
+    if (projectId) {
+      refreshProjectPresence(projectId);
+    }
+  }, [projectId, refreshProjectPresence]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
 
@@ -442,10 +448,15 @@ export function ChatPage() {
   }, [projectId, threadId]);
 
   useEffect(() => {
+    if (projectId) {
+      refreshProjectPresence(projectId);
+    }
+  }, [projectId, refreshProjectPresence]);
+
+  useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
-    const dmEndpoint = targetWorkspaceId ? `/workspaces/${targetWorkspaceId}/dms` : '/dms';
-    apiFetch<DMThread[]>(dmEndpoint, { signal: controller.signal })
+    apiFetch<DMThread[]>('/dms', { signal: controller.signal })
       .then((dmList) => {
         if (cancelled) return;
         setDms(dmList);

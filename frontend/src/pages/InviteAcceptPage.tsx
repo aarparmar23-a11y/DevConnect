@@ -1,18 +1,18 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { CheckCircle2, Lock, XCircle } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useToast } from '../contexts/ToastContext';
-import { ProjectInvitation, ProjectMember, Workspace } from '../types';
-import { Badge, Button } from '../components/ui/Primitives';
+import { ProjectInvitation, ProjectMember } from '../types';
+import { Avatar, Badge, Button } from '../components/ui/Primitives';
 import { BrandLogo } from '../components/ui/BrandLogo';
 
-export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 'project' }) {
+export function InviteAcceptPage({ mode = 'project' }: { mode?: 'workspace' | 'project' }) {
   const { token } = useParams<{ token: string }>();
   const { user } = useAuth();
-  const { refreshWorkspaces, refreshInvites, refreshProjects, selectWorkspace } = useWorkspace();
+  const { refreshProjects, refreshSharedProjects, refreshProjectInvites } = useWorkspace();
   const { pushToast } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
@@ -30,32 +30,23 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
   }, [mode, user?.id, token]);
 
   const handleAccept = async () => {
-    if (!token) return;
+    if (!token || mode !== 'project') return;
     setLoading(true);
     try {
-      if (mode === 'project') {
-        const pm = await apiFetch<ProjectMember>(`/project-invitations/${token}/accept`, {
-          method: 'POST',
-        });
-        await refreshWorkspaces();
-        await refreshProjects();
-        window.dispatchEvent(new Event('devspace:invitations-changed'));
-        pushToast(
-          `Joined ${projectInvite?.project_name || 'project'} as ${pm.role_name || pm.role}!`,
-          'success'
-        );
-        navigate(`/app/projects/${pm.project_id}`);
-      } else {
-        const ws = await apiFetch<Workspace>(`/workspaces/invitations/${token}/accept`, {
-          method: 'POST',
-        });
-        await refreshWorkspaces();
-        await refreshInvites();
-        window.dispatchEvent(new Event('devspace:invitations-changed'));
-        selectWorkspace(ws.id);
-        pushToast(`Joined ${ws.name}!`, 'success');
-        navigate('/app');
-      }
+      const pm = await apiFetch<ProjectMember>(`/project-invitations/${token}/accept`, {
+        method: 'POST',
+      });
+      await Promise.all([
+        refreshProjects(),
+        refreshSharedProjects(),
+        refreshProjectInvites(true),
+      ]);
+      window.dispatchEvent(new Event('devspace:invitations-changed'));
+      pushToast(
+        `Joined ${projectInvite?.project_name || 'project'} as ${pm.role_name || pm.role}!`,
+        'success'
+      );
+      navigate(`/app/projects/${pm.project_id}`);
     } catch (err: any) {
       pushToast(err.message || 'Could not accept invitation', 'error');
     } finally {
@@ -63,28 +54,49 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
     }
   };
 
-  const handleDecline = async () => {
-    if (!token) return;
+  const handleReject = async () => {
+    if (!token || mode !== 'project') return;
     setLoading(true);
     try {
-      if (mode === 'project') {
-        await apiFetch(`/project-invitations/${token}/decline`, { method: 'POST' });
-        window.dispatchEvent(new Event('devspace:invitations-changed'));
-        pushToast('Project invitation declined', 'info');
-        navigate('/app');
-      } else {
-        await apiFetch(`/workspaces/invitations/${token}/decline`, { method: 'POST' });
-        await refreshInvites();
-        window.dispatchEvent(new Event('devspace:invitations-changed'));
-        pushToast('Invitation declined', 'info');
-        navigate('/app');
-      }
+      await apiFetch(`/project-invitations/${token}/reject`, { method: 'POST' });
+      await refreshProjectInvites(true);
+      window.dispatchEvent(new Event('devspace:invitations-changed'));
+      pushToast('Project invitation declined', 'info');
+      navigate('/app');
     } catch (err: any) {
-      pushToast(err.message || 'Could not decline invitation', 'error');
+      pushToast(err.message || 'Could not reject invitation', 'error');
     } finally {
       setLoading(false);
     }
   };
+
+  if (mode === 'workspace') {
+    return (
+      <div className="min-h-[100dvh] surface-canvas hero-grid-bg flex items-center justify-center p-5">
+        <div className="surface-card rounded-xl p-7 max-w-md w-full space-y-5 text-center shadow-2xl">
+          <div className="flex justify-center">
+            <BrandLogo size={42} />
+          </div>
+          <div className="space-y-2">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-secondary">
+              <Lock className="w-3 h-3" />
+              Private Workspaces
+            </div>
+            <h1 className="text-xl font-bold text-primary">Workspace Invitations Disabled</h1>
+            <p className="text-xs text-secondary leading-relaxed">
+              In OUTPOST, workspaces remain private to their owner. Collaborators are invited to
+              individual projects via project invitations instead.
+            </p>
+          </div>
+          <div className="flex justify-center">
+            <Button variant="secondary" onClick={() => navigate('/app')}>
+              Back to OUTPOST
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-[100dvh] surface-canvas hero-grid-bg flex items-center justify-center p-5">
@@ -93,21 +105,52 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
           <BrandLogo size={42} />
         </div>
         <div>
-          <h1 className="text-xl font-bold text-primary">
-            {mode === 'project' ? 'Project Invitation' : 'Workspace Invitation'}
-          </h1>
-          {mode === 'project' && projectInvite && (
-            <div className="mt-2 flex items-center justify-center gap-2 text-xs text-secondary">
-              <span className="font-semibold text-primary">
-                {projectInvite.project_name || 'Project'}
-              </span>
-              <Badge tone="accent">{projectInvite.role_name}</Badge>
+          <h1 className="text-xl font-bold text-primary">Project Invitation</h1>
+          {projectInvite && (
+            <div className="mt-4 space-y-3 text-left p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-primary">
+                  {projectInvite.project_name || 'Shared Project'}
+                </span>
+                <Badge tone="accent">{projectInvite.role_name}</Badge>
+              </div>
+              <div className="flex items-center gap-3">
+                <Avatar
+                  name={projectInvite.inviter?.full_name || 'Project Admin'}
+                  avatarUrl={projectInvite.inviter?.avatar_url}
+                  size="sm"
+                  className="shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-primary truncate">
+                    Invited by {projectInvite.inviter?.full_name || 'Project Admin'}
+                  </div>
+                  {projectInvite.inviter?.email && (
+                    <div className="text-[11px] font-mono text-muted truncate">
+                      {projectInvite.inviter.email}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <p className="text-xs text-secondary leading-relaxed">
+                <span className="text-primary font-medium">
+                  {projectInvite.inviter?.full_name || 'A project administrator'}
+                </span>{' '}
+                invited you to join the project{' '}
+                <span className="text-primary font-medium">
+                  {projectInvite.project_name || 'Shared Project'}
+                </span>
+                .
+              </p>
+              <div className="text-[11px] font-mono text-muted">
+                Sent on {new Date(projectInvite.created_at).toLocaleDateString()}
+              </div>
             </div>
           )}
           <p className="text-xs text-secondary mt-2">
             {user
-              ? `Signed in as ${user.full_name} (@${user.username}). Accept this invitation to join.`
-              : 'Sign in with your invited account to accept this invitation.'}
+              ? `Signed in as ${user.full_name} (@${user.username}). Accepting grants access only to this shared project.`
+              : 'Sign in with your invited account to accept this project invitation.'}
           </p>
         </div>
 
@@ -130,7 +173,7 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
             </div>
           ) : (
             <div className="flex gap-2.5 pt-2 justify-center">
-              <Button variant="secondary" onClick={handleDecline} disabled={loading}>
+              <Button variant="secondary" onClick={handleReject} disabled={loading}>
                 <XCircle className="w-3.5 h-3.5" />
                 Decline
               </Button>

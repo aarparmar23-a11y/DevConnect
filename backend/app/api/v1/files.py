@@ -19,6 +19,7 @@ from app.models.file import FileActivity, FileItem, FilePermission, Folder
 from app.models.notification import Notification
 from app.models.project import ProjectMember
 from app.models.user import User
+from app.models.workspace import Workspace
 from app.schemas.core import UserSummary
 from app.schemas.domain import (
     FileActivityOut,
@@ -39,13 +40,10 @@ router = APIRouter(tags=["files"])
 
 def _can_access_file(db: Session, file_item: FileItem, user_id: str, required: str = "view") -> bool:
     try:
-        _, ws_member, _, role, allowed = get_effective_project_context(
+        _, _, _, role, allowed = get_effective_project_context(
             db, file_item.project_id, user_id
         )
     except HTTPException:
-        if file_item.visibility == "workspace" and required in ("view", "download"):
-            ws_member = get_workspace_membership(db, file_item.workspace_id, user_id)
-            return ws_member is not None
         return False
 
     if required == "download" and "download_files" not in allowed:
@@ -53,7 +51,9 @@ def _can_access_file(db: Session, file_item: FileItem, user_id: str, required: s
     if required == "view" and "view_files" not in allowed:
         return False
 
-    is_admin_or_owner = ws_member.role in ("owner", "admin") or role.is_owner
+    is_admin_or_owner = role.is_owner or (
+        "manage_project_settings" in allowed and "delete_files" in allowed
+    )
     if is_admin_or_owner:
         return True
 
@@ -259,7 +259,9 @@ def list_files(
             query = query.filter(FileItem.folder_id == folder_id)
 
     files = query.order_by(FileItem.created_at.desc()).offset(offset).limit(limit).all()
-    is_admin_or_owner = ws_member.role in ("owner", "admin") or role.is_owner
+    is_admin_or_owner = role.is_owner or (
+        "manage_project_settings" in allowed and "delete_files" in allowed
+    )
     visible = []
     for f in files:
         if (
@@ -286,6 +288,8 @@ async def upload_file(
 
     if visibility not in ("workspace", "project", "restricted"):
         raise HTTPException(status_code=400, detail="Invalid visibility mode")
+    if visibility == "workspace":
+        visibility = "project"
 
     if folder_id:
         folder = db.get(Folder, folder_id)
@@ -416,11 +420,8 @@ def _can_access_message_attachment(db: Session, att: MessageAttachment, user_id:
                 if file_item:
                     return _can_access_file(db, file_item, user_id, "view" if inline else "download")
             return True
-        try:
-            get_workspace_membership(db, ch.workspace_id, user_id)
-            return True
-        except HTTPException:
-            return False
+        ws = db.get(Workspace, ch.workspace_id)
+        return bool(ws and ws.owner_id == user_id)
     return False
 
 
@@ -563,7 +564,13 @@ def set_file_permission(
     if not _can_access_file(db, item, current_user.id, "admin"):
         raise HTTPException(status_code=403, detail="Admin permission required to share this file")
 
-    get_workspace_membership(db, item.workspace_id, payload.user_id)
+    try:
+        get_effective_project_context(db, item.project_id, payload.user_id)
+    except HTTPException:
+        raise HTTPException(
+            status_code=400,
+            detail="Target user must be a member of this project",
+        )
     perm = (
         db.query(FilePermission)
         .filter(FilePermission.file_id == file_id, FilePermission.user_id == payload.user_id)

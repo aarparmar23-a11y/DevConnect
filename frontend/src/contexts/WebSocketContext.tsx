@@ -53,6 +53,7 @@ interface WebSocketContextValue extends WebSocketActionsValue {
   presenceMap: Record<string, PresenceStatus>;
   getUserPresence: (userId?: string | null, fallback?: string | null) => PresenceStatus;
   updatePresence: (status: PresenceStatus) => Promise<void>;
+  refreshProjectPresence: (projectId: string) => void;
 }
 
 const WebSocketActionsContext = createContext<WebSocketActionsValue | null>(null);
@@ -151,6 +152,33 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       return 'offline';
     },
     [presenceMap, onlineUserIds]
+  );
+
+  const refreshProjectPresence = useCallback(
+    (projectId: string) => {
+      if (!user || !projectId) return;
+      const token = getStoredAccessToken();
+      if (!token) return;
+      apiFetch<{ online_user_ids: string[]; statuses?: Record<string, string> }>(
+        `/projects/${projectId}/presence?token=${encodeURIComponent(token)}`
+      )
+        .then((res) => {
+          setOnlineUserIds((prev) => {
+            const next = new Set(prev);
+            res.online_user_ids.forEach((uid) => next.add(uid));
+            return next;
+          });
+          if (res.statuses) {
+            const parsed: Record<string, PresenceStatus> = {};
+            for (const [uid, st] of Object.entries(res.statuses)) {
+              parsed[uid] = normalizePresence(st);
+            }
+            setPresenceMap((prev) => ({ ...prev, ...parsed }));
+          }
+        })
+        .catch(() => {});
+    },
+    [user?.id]
   );
 
   useEffect(() => {
@@ -324,6 +352,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       presenceMap,
       getUserPresence,
       updatePresence,
+      refreshProjectPresence,
       sendEvent,
       joinRoom,
       leaveRoom,
@@ -335,6 +364,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
       presenceMap,
       getUserPresence,
       updatePresence,
+      refreshProjectPresence,
       sendEvent,
       joinRoom,
       leaveRoom,

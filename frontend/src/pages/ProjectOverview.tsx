@@ -107,8 +107,8 @@ const PERMISSION_GROUPS: {
 export function ProjectOverview() {
   const { projectId } = useParams<{ projectId: string }>();
   const { user } = useAuth();
-  const { activeWorkspace, refreshProjects } = useWorkspace();
-  const { joinRoom, leaveRoom, subscribe, getUserPresence } = useWS();
+  const { activeWorkspace, refreshProjects, refreshSharedProjects } = useWorkspace();
+  const { joinRoom, leaveRoom, subscribe, getUserPresence, refreshProjectPresence } = useWS();
   const { pushToast } = useToast();
   const navigate = useNavigate();
 
@@ -137,7 +137,7 @@ export function ProjectOverview() {
 
   // Settings & Governance Modal
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'labels' | 'roles'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'members' | 'labels' | 'roles'>('general');
   const [editName, setEditName] = useState('');
   const [editDesc, setEditDesc] = useState('');
   const [editReadme, setEditReadme] = useState('');
@@ -181,17 +181,20 @@ export function ProjectOverview() {
         setLoading(true);
       }
       try {
-        const [p, pm, rList, lList, act, ai, invList] = await Promise.all([
+        const [p, pm, rList, lList, act, ai] = await Promise.all([
           apiFetch<Project>(`/projects/${projectId}`, { fresh: quiet }),
           apiFetch<ProjectMember[]>(`/projects/${projectId}/members`, { fresh: quiet }),
           apiFetch<ProjectRole[]>(`/projects/${projectId}/roles`, { fresh: quiet }).catch(() => [] as ProjectRole[]),
           apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`, { fresh: quiet }),
           apiFetch<ActivityLog[]>(`/projects/${projectId}/activity`, { fresh: quiet }),
           apiFetch<AIStatus>('/ai/status', { cacheTtlMs: 120000 }).catch(() => null),
-          apiFetch<ProjectInvitation[]>(`/projects/${projectId}/invitations`, { fresh: quiet }).catch(
-            () => [] as ProjectInvitation[]
-          ),
         ]);
+        const canInvite = resolveProjectPermissions(p, null).perms.has('invite_members');
+        const invList = canInvite
+          ? await apiFetch<ProjectInvitation[]>(`/projects/${projectId}/invitations`, { fresh: quiet }).catch(
+              () => [] as ProjectInvitation[]
+            )
+          : [];
         setProject(p);
         setProjMembers(pm);
         setRoles(rList);
@@ -204,7 +207,11 @@ export function ProjectOverview() {
         setEditReadme(p.readme || '');
 
         if (!inviteRoleIdRef.current && rList.length > 0) {
-          const defRole = rList.find((r) => r.slug === 'developer') || rList.find((r) => r.slug === 'member') || rList[0];
+          const defRole =
+            rList.find((r) => r.slug === 'editor') ||
+            rList.find((r) => r.slug === 'developer') ||
+            rList.find((r) => r.slug === 'member') ||
+            rList[0];
           setInviteRoleId(defRole.id);
         }
         if (rList.length > 0 && !selectedRoleIdRef.current) {
@@ -225,7 +232,10 @@ export function ProjectOverview() {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+    if (projectId) {
+      refreshProjectPresence(projectId);
+    }
+  }, [loadData, projectId, refreshProjectPresence]);
 
   // Real-time project sync (update state incrementally where possible)
   useEffect(() => {
@@ -318,7 +328,7 @@ export function ProjectOverview() {
         }),
       });
       setProject(updated);
-      await refreshProjects();
+      await Promise.all([refreshProjects(), refreshSharedProjects()]);
       setSettingsOpen(false);
       pushToast('Project settings updated', 'success');
     } catch (err: any) {
@@ -463,7 +473,7 @@ export function ProjectOverview() {
     if (!project || !window.confirm(`Delete project "${project.name}"? This cannot be undone.`)) return;
     try {
       await apiFetch(`/projects/${project.id}`, { method: 'DELETE' });
-      await refreshProjects();
+      await Promise.all([refreshProjects(), refreshSharedProjects()]);
       pushToast('Project deleted', 'success');
       navigate('/app');
     } catch (err: any) {
@@ -479,8 +489,6 @@ export function ProjectOverview() {
     );
   }
 
-  const isWsAdmin =
-    activeWorkspace?.current_user_role === 'owner' || activeWorkspace?.current_user_role === 'admin';
   const selectedRole = roles.find((r) => r.id === selectedRoleId);
 
   return (
@@ -508,6 +516,21 @@ export function ProjectOverview() {
                   {project.current_user_role_name}
                 </span>
               )}
+              {project.is_shared && project.owner_name && (
+                <span className="text-[11px] text-muted">
+                  Shared by{' '}
+                  {project.owner_username ? (
+                    <Link
+                      to={`/profile/${encodeURIComponent(project.owner_username)}`}
+                      className="text-secondary hover:text-primary hover:underline font-medium"
+                    >
+                      {project.owner_name} (@{project.owner_username})
+                    </Link>
+                  ) : (
+                    <span className="text-secondary font-medium">{project.owner_name}</span>
+                  )}
+                </span>
+              )}
             </div>
             <p className="text-xs text-secondary mt-1">
               {project.description || 'No project description provided.'}
@@ -527,17 +550,17 @@ export function ProjectOverview() {
             size="sm"
             onClick={() => {
               setSettingsTab(
-                canEditSettings ? 'general' : canManageLabels ? 'labels' : 'roles'
+                canEditSettings ? 'general' : canInviteMembers ? 'members' : canManageLabels ? 'labels' : 'roles'
               );
               setSettingsOpen(true);
             }}
           >
             <Settings className="w-3.5 h-3.5" />
             {canManageRoles || canManageLabels || canEditSettings
-              ? 'Settings, Roles & Labels'
-              : 'Roles & Labels'}
+              ? 'Settings, Members & Roles'
+              : 'Members, Roles & Labels'}
           </Button>
-          {canEditSettings && (isWsAdmin || isOwnerRole) && (
+          {isOwnerRole && (
             <Button variant="danger" size="sm" onClick={handleDeleteProject}>
               <Trash2 className="w-3.5 h-3.5" />
               Delete
@@ -909,7 +932,7 @@ export function ProjectOverview() {
                 !selectedUser &&
                 searchResults.length === 0 && (
                   <div className="mt-1 px-3 py-2 text-xs text-muted rounded-xl border border-[var(--border-subtle)] surface-elevated">
-                    No active user matched &ldquo;{inviteInput.trim()}&rdquo;. You can still send an email invitation if they haven&apos;t signed up yet.
+                    No active registered user matched &ldquo;{inviteInput.trim()}&rdquo;. Enter an exact registered email address or @username.
                   </div>
                 )}
             </div>
@@ -979,7 +1002,10 @@ export function ProjectOverview() {
                           ? `@${inv.invited_username}`
                           : inv.invited_email}
                       </div>
-                      <div className="text-[11px] text-muted">Role: {inv.role_name}</div>
+                      <div className="text-[11px] text-muted">
+                        Role: {inv.role_name}
+                        {inv.inviter ? ` · Sent by ${inv.inviter.full_name}` : ''}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
                       <Badge
@@ -1021,7 +1047,7 @@ export function ProjectOverview() {
       >
         <div className="space-y-5">
           {/* Modal Tabs */}
-          <div className="flex items-center gap-1 border-b border-[var(--border-subtle)] pb-2">
+          <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border-subtle)] pb-2">
             {canEditSettings && (
               <button
                 type="button"
@@ -1035,6 +1061,18 @@ export function ProjectOverview() {
                 General Settings
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setSettingsTab('members')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                settingsTab === 'members'
+                  ? 'bg-[var(--accent)] text-white'
+                  : 'text-secondary hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5" />
+              Members ({projMembers.length})
+            </button>
             <button
               type="button"
               onClick={() => setSettingsTab('labels')}
@@ -1060,6 +1098,104 @@ export function ProjectOverview() {
               Roles & Permissions ({roles.length})
             </button>
           </div>
+
+          {/* Tab: Members inside Project Settings */}
+          {settingsTab === 'members' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-primary">Project Members</h3>
+                  <p className="text-[11px] text-secondary">
+                    Collaborators added here get access only to {project.name} according to their role.
+                  </p>
+                </div>
+                {canInviteMembers && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setInviteOpen(true);
+                    }}
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    Invite Member
+                  </Button>
+                )}
+              </div>
+
+              <div className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] overflow-hidden max-h-72 overflow-y-auto">
+                {projMembers.map((pm) => {
+                  const roleColor = pm.role_color || '#7c3aed';
+                  const memberRoleName = pm.role_name || pm.role;
+                  const isMemberOwner = memberRoleName.toLowerCase() === 'owner';
+                  const canAssignThis =
+                    canManageRoles &&
+                    !isMemberOwner &&
+                    (pm.user_id !== user?.id || isOwnerRole);
+
+                  return (
+                    <div key={pm.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <Avatar
+                          name={pm.user.full_name}
+                          avatarUrl={pm.user.avatar_url}
+                          size="sm"
+                          presence={getUserPresence(pm.user_id, pm.user.presence_status)}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-primary truncate">
+                            {pm.user.full_name}
+                          </div>
+                          <div className="text-[11px] text-muted truncate">@{pm.user.username}</div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {canAssignThis && roles.length > 0 ? (
+                          <select
+                            aria-label={`Settings role for ${pm.user.full_name}`}
+                            value={pm.role_id || ''}
+                            onChange={(e) => handleChangeMemberRole(pm.user_id, e.target.value)}
+                            className="px-2 py-1 text-[11px] rounded-md bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                          >
+                            {roles
+                              .filter((r) => !r.is_owner || isOwnerRole)
+                              .map((r) => (
+                                <option key={r.id} value={r.id}>
+                                  {r.name}
+                                </option>
+                              ))}
+                          </select>
+                        ) : (
+                          <span
+                            className="px-1.5 py-0.5 text-[10px] font-mono font-medium rounded-[2px] border"
+                            style={{
+                              borderColor: `${roleColor}55`,
+                              backgroundColor: `${roleColor}18`,
+                              color: roleColor,
+                            }}
+                          >
+                            {memberRoleName}
+                          </span>
+                        )}
+
+                        {canRemoveMembers && !isMemberOwner && pm.user_id !== user?.id && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveMember(pm)}
+                            aria-label={`Remove ${pm.user.full_name}`}
+                            className="p-1 rounded-[2px] text-muted hover:text-[var(--danger)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Tab 1: General */}
           {settingsTab === 'general' && canEditSettings && (

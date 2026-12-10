@@ -110,29 +110,17 @@ def test_registration_password_reset_and_workspace_invitations(client: TestClien
     ws = ws_resp.json()
     ws_id = ws["id"]
 
-    # Non-member cannot access workspace
+    # Non-owner cannot access workspace
     forbidden = client.get(f"/api/v1/workspaces/{ws_id}", headers=member_headers)
     assert forbidden.status_code == 403
 
-    # Invite member
+    # Workspace-wide invitations are disabled (410 Gone)
     inv_resp = client.post(
         f"/api/v1/workspaces/{ws_id}/invitations",
         headers=owner_headers,
         json={"email": "invitee@example.com", "role": "member"},
     )
-    assert inv_resp.status_code == 201
-    inv_token = inv_resp.json()["token"]
-
-    # Accept invitation
-    acc_resp = client.post(
-        f"/api/v1/workspaces/invitations/{inv_token}/accept",
-        headers=member_headers,
-    )
-    assert acc_resp.status_code == 200
-
-    # Member now has access
-    allowed = client.get(f"/api/v1/workspaces/{ws_id}", headers=member_headers)
-    assert allowed.status_code == 200
+    assert inv_resp.status_code == 410
 
     # Create project
     proj_resp = client.post(
@@ -142,6 +130,26 @@ def test_registration_password_reset_and_workspace_invitations(client: TestClien
     )
     assert proj_resp.status_code == 201
     proj_id = proj_resp.json()["id"]
+
+    # Project-level invitation grants access ONLY to that project, never the workspace
+    proj_roles = {r["name"]: r for r in client.get(f"/api/v1/projects/{proj_id}/roles", headers=owner_headers).json()}
+    p_inv_resp = client.post(
+        f"/api/v1/projects/{proj_id}/invitations",
+        headers=owner_headers,
+        json={"email": "invitee@example.com", "role_id": proj_roles["Editor"]["id"]},
+    )
+    assert p_inv_resp.status_code == 201, p_inv_resp.text
+    p_inv_token = p_inv_resp.json()["token"]
+
+    acc_resp = client.post(
+        f"/api/v1/project-invitations/{p_inv_token}/accept",
+        headers=member_headers,
+    )
+    assert acc_resp.status_code == 200
+
+    # Member can access the invited project, while owner's workspace remains isolated (403)
+    assert client.get(f"/api/v1/projects/{proj_id}", headers=member_headers).status_code == 200
+    assert client.get(f"/api/v1/workspaces/{ws_id}", headers=member_headers).status_code == 403
 
     # Channels & Messaging
     channels = client.get(f"/api/v1/projects/{proj_id}/channels", headers=owner_headers).json()
@@ -620,15 +628,7 @@ def test_phase1_chat_image_uploads_and_permissions(client: TestClient):
         json={"name": "Media Project", "key": "MED", "description": "Media"},
     ).json()
     proj_id = proj["id"]
-    # Add peer & outsider to workspace after project creation so neither is a project member yet
-    for email in ("img.peer@devspace.dev", "img.outsider@devspace.dev"):
-        inv = client.post(
-            f"/api/v1/workspaces/{ws['id']}/invitations",
-            headers=owner_h,
-            json={"email": email, "role": "member"},
-        ).json()
-        hdr = peer_h if "peer" in email else outsider_h
-        client.post(f"/api/v1/workspaces/invitations/{inv['token']}/accept", headers=hdr)
+    # Workspace invitations are disabled; only invite imgpeer directly to this project
     roles = {r["name"]: r for r in client.get(f"/api/v1/projects/{proj_id}/roles", headers=owner_h).json()}
     p_inv_resp = client.post(
         f"/api/v1/projects/{proj_id}/invitations",
@@ -799,27 +799,29 @@ def test_phase2_username_invitations(client: TestClient):
     )
     assert re_inv.status_code == 409
 
-    # 8) Workspace invite by @username for Bob
+    # 8) Workspace invitations are disabled (410); project invite by @username for Bob grants project access only
     assert (
         client.post(
             f"/api/v1/workspaces/{ws['id']}/invitations",
             headers=owner_h,
-            json={"identifier": "@nonexistent_ws_user", "role": "member"},
+            json={"identifier": "@p2bob", "role": "member"},
         ).status_code
-        == 404
+        == 410
     )
-    ws_inv_resp = client.post(
-        f"/api/v1/workspaces/{ws['id']}/invitations",
+    bob_inv_resp = client.post(
+        f"/api/v1/projects/{proj['id']}/invitations",
         headers=owner_h,
-        json={"identifier": "@p2bob", "role": "member"},
+        json={"identifier": "@p2bob", "role_id": roles["Editor"]["id"]},
     )
-    assert ws_inv_resp.status_code == 201, ws_inv_resp.text
-    ws_inv = ws_inv_resp.json()
-    assert ws_inv["email"] == "p2_bob@devspace.io"
+    assert bob_inv_resp.status_code == 201, bob_inv_resp.text
+    bob_inv = bob_inv_resp.json()
+    assert bob_inv["invited_email"] == "p2_bob@devspace.io"
     assert (
-        client.post(f"/api/v1/workspaces/invitations/{ws_inv['token']}/accept", headers=bob_h).status_code
+        client.post(f"/api/v1/project-invitations/{bob_inv['token']}/accept", headers=bob_h).status_code
         == 200
     )
+    assert client.get(f"/api/v1/workspaces/{ws['id']}", headers=bob_h).status_code == 403
+    assert client.get(f"/api/v1/projects/{proj['id']}", headers=bob_h).status_code == 200
 
 
 def test_phase3_global_search_and_cross_workspace_dms(client: TestClient):
@@ -917,23 +919,23 @@ def test_phase4_mentions_and_task_assignment(client: TestClient):
     outsider_h, outsider = _register_and_headers(client, "p4.ext@outpost.dev", "p4ext", "External User")
 
     ws = client.post("/api/v1/workspaces", headers=owner_h, json={"name": "P4 Workspace"}).json()
-    for email in ("p4.dev@outpost.dev", "p4.qa@outpost.dev"):
-        inv = client.post(
-            f"/api/v1/workspaces/{ws['id']}/invitations",
-            headers=owner_h,
-            json={"email": email, "role": "member"},
-        ).json()
-        client.post(
-            f"/api/v1/workspaces/invitations/{inv['token']}/accept",
-            headers=dev_h if email.startswith("p4.dev") else tester_h,
-        )
-
     proj = client.post(
         f"/api/v1/workspaces/{ws['id']}/projects",
         headers=owner_h,
         json={"name": "Phase4 Project", "key": "P4P"},
     ).json()
     proj_id = proj["id"]
+    p4_roles = {r["name"]: r for r in client.get(f"/api/v1/projects/{proj_id}/roles", headers=owner_h).json()}
+    for email, hdr in (("p4.dev@outpost.dev", dev_h), ("p4.qa@outpost.dev", tester_h)):
+        inv = client.post(
+            f"/api/v1/projects/{proj_id}/invitations",
+            headers=owner_h,
+            json={"email": email, "role_id": p4_roles["Editor"]["id"]},
+        ).json()
+        assert client.post(
+            f"/api/v1/project-invitations/{inv['token']}/accept",
+            headers=hdr,
+        ).status_code == 200
 
     # 1) Reject assigning task to non-member (outsider)
     bad_assign = client.post(
@@ -1074,23 +1076,22 @@ def test_user_profile_privacy_edit_and_media_uploads(client: TestClient):
         json={"name": "Secret Vault", "key": "SEC", "description": "Confidential"},
     ).json()
 
-    # Now invite and add peer as regular member
-    inv = client.post(
-        f"/api/v1/workspaces/{ws['id']}/invitations",
-        headers=owner_h,
-        json={"email": "prof.peer@outpost.dev", "role": "member"},
-    ).json()
-    assert client.post(
-        f"/api/v1/workspaces/invitations/{inv['token']}/accept",
-        headers=peer_h,
-    ).status_code == 200
-
-    # Owner creates a shared project after peer joined
+    # Owner creates a shared project and invites peer ONLY to that specific project (never to secret_proj or workspace)
     shared_proj = client.post(
         f"/api/v1/workspaces/{ws['id']}/projects",
         headers=owner_h,
         json={"name": "Public App", "key": "PUB", "description": "Shared project"},
     ).json()
+    shared_roles = {r["name"]: r for r in client.get(f"/api/v1/projects/{shared_proj['id']}/roles", headers=owner_h).json()}
+    inv = client.post(
+        f"/api/v1/projects/{shared_proj['id']}/invitations",
+        headers=owner_h,
+        json={"email": "prof.peer@outpost.dev", "role_id": shared_roles["Editor"]["id"]},
+    ).json()
+    assert client.post(
+        f"/api/v1/project-invitations/{inv['token']}/accept",
+        headers=peer_h,
+    ).status_code == 200
 
     # Assign tasks in both projects to owner
     client.post(
@@ -1204,6 +1205,374 @@ def test_user_profile_privacy_edit_and_media_uploads(client: TestClient):
     assert cov_up.status_code == 200
     assert cov_up.json()["cover_url"].startswith("/api/v1/users/media/")
     assert client.delete("/api/v1/users/me/cover", headers=owner_h).json()["cover_url"] is None
+
+
+def test_workspace_isolation_and_project_rbac_security_matrix(client: TestClient):
+    """Covers all 12 security scenarios for private workspace isolation and project-level RBAC."""
+    a_h, a = _register_and_headers(client, "sec.a@outpost.dev", "seca", "User Alpha")
+    b_h, b = _register_and_headers(client, "sec.b@outpost.dev", "secb", "User Beta")
+    c_h, c = _register_and_headers(client, "sec.c@outpost.dev", "secc", "User Charlie")
+
+    # Every registered user starts with their own private workspace
+    ws_a_list = client.get("/api/v1/workspaces", headers=a_h).json()
+    ws_b_list = client.get("/api/v1/workspaces", headers=b_h).json()
+    ws_c_list = client.get("/api/v1/workspaces", headers=c_h).json()
+    assert len(ws_a_list) >= 1 and len(ws_b_list) >= 1 and len(ws_c_list) >= 1
+    ws_a = ws_a_list[0]["id"]
+    ws_b = ws_b_list[0]["id"]
+    assert ws_a != ws_b
+    assert all(w["id"] != ws_b for w in ws_a_list)
+
+    # 1. User A cannot open, list, inspect, or edit User B's workspace
+    assert client.get(f"/api/v1/workspaces/{ws_b}", headers=a_h).status_code == 403
+    assert client.patch(f"/api/v1/workspaces/{ws_b}", headers=a_h, json={"name": "Hacked"}).status_code == 403
+    assert client.get(f"/api/v1/workspaces/{ws_b}/members", headers=a_h).status_code == 403
+    assert client.get(f"/api/v1/workspaces/{ws_b}/projects", headers=a_h).status_code == 403
+    assert client.get(f"/api/v1/workspaces/{ws_b}/activity", headers=a_h).status_code == 403
+    a_token = a_h["Authorization"].split()[1]
+    assert client.get(f"/api/v1/workspaces/{ws_b}/presence?token={a_token}").status_code == 403
+    assert client.post(
+        f"/api/v1/workspaces/{ws_a}/invitations",
+        headers=a_h,
+        json={"email": "sec.b@outpost.dev", "role": "member"},
+    ).status_code == 410
+
+    # User A creates two projects in ws_a; User B creates two projects in ws_b
+    proj_a_shared = client.post(
+        f"/api/v1/workspaces/{ws_a}/projects",
+        headers=a_h,
+        json={"name": "Alpha Shared", "key": "ASH"},
+    ).json()
+    proj_a_secret = client.post(
+        f"/api/v1/workspaces/{ws_a}/projects",
+        headers=a_h,
+        json={"name": "Alpha Secret", "key": "ASE"},
+    ).json()
+    proj_b_shared = client.post(
+        f"/api/v1/workspaces/{ws_b}/projects",
+        headers=b_h,
+        json={"name": "Beta Shared", "key": "BSH"},
+    ).json()
+    proj_b_secret = client.post(
+        f"/api/v1/workspaces/{ws_b}/projects",
+        headers=b_h,
+        json={"name": "Beta Secret", "key": "BSE"},
+    ).json()
+
+    # 2. User A cannot access User B's projects by manually changing project IDs
+    for pid in (proj_b_secret["id"], proj_b_shared["id"]):
+        assert client.get(f"/api/v1/projects/{pid}", headers=a_h).status_code == 403
+        assert client.get(f"/api/v1/projects/{pid}/tasks", headers=a_h).status_code == 403
+        assert client.get(f"/api/v1/projects/{pid}/members", headers=a_h).status_code == 403
+        assert client.get(f"/api/v1/projects/{pid}/files", headers=a_h).status_code == 403
+
+    # 3. User B shares Beta Shared ONLY with User C -> User A still cannot access Beta Shared
+    roles_b = {r["name"]: r for r in client.get(f"/api/v1/projects/{proj_b_shared['id']}/roles", headers=b_h).json()}
+    inv_bc = client.post(
+        f"/api/v1/projects/{proj_b_shared['id']}/invitations",
+        headers=b_h,
+        json={"email": "sec.c@outpost.dev", "role_id": roles_b["Editor"]["id"]},
+    ).json()
+    assert client.post(f"/api/v1/project-invitations/{inv_bc['token']}/accept", headers=c_h).status_code == 200
+    assert client.get(f"/api/v1/projects/{proj_b_shared['id']}", headers=c_h).status_code == 200
+    assert client.get(f"/api/v1/projects/{proj_b_shared['id']}", headers=a_h).status_code == 403
+
+    # Rejecting an invitation grants NO access
+    roles_a = {r["name"]: r for r in client.get(f"/api/v1/projects/{proj_a_shared['id']}/roles", headers=a_h).json()}
+    inv_reject = client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/invitations",
+        headers=a_h,
+        json={"email": "sec.c@outpost.dev", "role_id": roles_a["Editor"]["id"]},
+    ).json()
+    rej_resp = client.post(f"/api/v1/project-invitations/{inv_reject['token']}/reject", headers=c_h)
+    assert rej_resp.status_code == 200
+    assert client.get(f"/api/v1/projects/{proj_a_shared['id']}", headers=c_h).status_code == 403
+
+    # 4 & 5. Invite User C as Editor to Alpha Shared; invite User B as Viewer to Alpha Shared
+    inv_ac = client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/invitations",
+        headers=a_h,
+        json={"email": "sec.c@outpost.dev", "role_id": roles_a["Editor"]["id"]},
+    ).json()
+    assert client.post(f"/api/v1/project-invitations/{inv_ac['token']}/accept", headers=c_h).status_code == 200
+
+    inv_ab = client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/invitations",
+        headers=a_h,
+        json={"email": "sec.b@outpost.dev", "role_id": roles_a["Viewer"]["id"]},
+    ).json()
+    assert client.post(f"/api/v1/project-invitations/{inv_ab['token']}/accept", headers=b_h).status_code == 200
+
+    # Shared list shows Alpha Shared for User C with owner metadata, NEVER Alpha Secret or ws_a
+    shared_c = client.get("/api/v1/projects/shared", headers=c_h).json()
+    ash_entry = next((p for p in shared_c if p["id"] == proj_a_shared["id"]), None)
+    assert ash_entry is not None
+    assert ash_entry["is_shared"] is True
+    assert ash_entry["owner_username"] == "seca"
+    assert client.get(f"/api/v1/projects/{proj_a_secret['id']}", headers=c_h).status_code == 403
+    assert client.get(f"/api/v1/workspaces/{ws_a}", headers=c_h).status_code == 403
+    assert client.get(f"/api/v1/workspaces/{ws_a}/projects", headers=c_h).status_code == 403
+    assert client.get(f"/api/v1/workspaces/{ws_a}", headers=b_h).status_code == 403
+
+    # 6. Viewer (User B) can read, CANNOT create/edit/delete content across tasks, comments, labels, files, chat
+    ch_a = client.get(f"/api/v1/projects/{proj_a_shared['id']}/channels", headers=a_h).json()[0]
+    a_msg = client.post(
+        f"/api/v1/channels/{ch_a['id']}/messages",
+        headers=a_h,
+        json={"content": "Owner update"},
+    ).json()
+    a_task = client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/tasks",
+        headers=a_h,
+        json={"title": "Locked Task", "status": "todo", "priority": "medium"},
+    ).json()
+
+    assert client.get(f"/api/v1/projects/{proj_a_shared['id']}", headers=b_h).status_code == 200
+    assert client.get(f"/api/v1/projects/{proj_a_shared['id']}/tasks", headers=b_h).status_code == 200
+    assert client.get(f"/api/v1/channels/{ch_a['id']}/messages", headers=b_h).status_code == 200
+    assert client.post(f"/api/v1/projects/{proj_a_shared['id']}/tasks", headers=b_h, json={"title": "No"}).status_code == 403
+    assert client.patch(f"/api/v1/tasks/{a_task['id']}", headers=b_h, json={"title": "Edited"}).status_code == 403
+    assert client.delete(f"/api/v1/tasks/{a_task['id']}", headers=b_h).status_code == 403
+    assert client.post(f"/api/v1/tasks/{a_task['id']}/comments", headers=b_h, json={"content": "Nope"}).status_code == 403
+    assert client.post(f"/api/v1/projects/{proj_a_shared['id']}/labels", headers=b_h, json={"name": "lbl", "color": "#fff"}).status_code == 403
+    assert client.post(f"/api/v1/projects/{proj_a_shared['id']}/folders", headers=b_h, json={"name": "Fold"}).status_code == 403
+    assert client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/files/upload",
+        headers=b_h,
+        files={"file": ("no.txt", b"hello", "text/plain")},
+    ).status_code == 403
+    assert client.post(f"/api/v1/channels/{ch_a['id']}/messages", headers=b_h, json={"content": "No msg"}).status_code == 403
+    assert client.post(f"/api/v1/messages/{a_msg['id']}/reactions", headers=b_h, json={"emoji": "👍"}).status_code == 403
+
+    # 7. Editor (User C) can edit tasks/chat/files, CANNOT delete project, edit settings, manage roles, or invite members
+    assert client.post(f"/api/v1/projects/{proj_a_shared['id']}/tasks", headers=c_h, json={"title": "Editor Task"}).status_code == 201
+    assert client.post(f"/api/v1/channels/{ch_a['id']}/messages", headers=c_h, json={"content": "Editor note"}).status_code == 201
+    assert client.patch(f"/api/v1/projects/{proj_a_shared['id']}", headers=c_h, json={"name": "Hijacked"}).status_code == 403
+    assert client.delete(f"/api/v1/projects/{proj_a_shared['id']}", headers=c_h).status_code == 403
+    assert client.post(f"/api/v1/projects/{proj_a_shared['id']}/roles", headers=c_h, json={"name": "Fake"}).status_code == 403
+    assert client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/invitations",
+        headers=c_h,
+        json={"email": "sec.b@outpost.dev", "role_id": roles_a["Admin"]["id"]},
+    ).status_code == 403
+
+    # Admin also CANNOT delete project or assign/revoke Owner role
+    assert client.patch(
+        f"/api/v1/projects/{proj_a_shared['id']}/members/{c['user']['id']}/role",
+        headers=a_h,
+        json={"role_id": roles_a["Admin"]["id"]},
+    ).status_code == 200
+    assert client.delete(f"/api/v1/projects/{proj_a_shared['id']}", headers=c_h).status_code == 403
+    assert client.patch(
+        f"/api/v1/projects/{proj_a_shared['id']}/members/{a['user']['id']}/role",
+        headers=c_h,
+        json={"role_id": roles_a["Viewer"]["id"]},
+    ).status_code == 403
+    assert client.patch(
+        f"/api/v1/projects/{proj_a_shared['id']}/members/{b['user']['id']}/role",
+        headers=c_h,
+        json={"role_id": roles_a["Owner"]["id"]},
+    ).status_code == 403
+
+    # 8. Self-invite & self-escalation blocked (revert User C to Editor first)
+    assert client.patch(
+        f"/api/v1/projects/{proj_a_shared['id']}/members/{c['user']['id']}/role",
+        headers=a_h,
+        json={"role_id": roles_a["Editor"]["id"]},
+    ).status_code == 200
+    assert client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/invitations",
+        headers=a_h,
+        json={"email": "sec.a@outpost.dev", "role_id": roles_a["Admin"]["id"]},
+    ).status_code == 400
+    assert client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/members",
+        headers=c_h,
+        json={"user_id": c["user"]["id"], "role_id": roles_a["Owner"]["id"]},
+    ).status_code == 403
+    assert client.patch(
+        f"/api/v1/projects/{proj_a_shared['id']}/members/{c['user']['id']}/role",
+        headers=c_h,
+        json={"role_id": roles_a["Admin"]["id"]},
+    ).status_code == 403
+
+    # 9. Removed member immediately loses project & file access
+    assert client.delete(
+        f"/api/v1/projects/{proj_a_shared['id']}/members/{b['user']['id']}",
+        headers=a_h,
+    ).status_code in (200, 204)
+    assert client.get(f"/api/v1/projects/{proj_a_shared['id']}", headers=b_h).status_code == 403
+    assert client.get(f"/api/v1/projects/{proj_a_shared['id']}/tasks", headers=b_h).status_code == 403
+    assert client.get(f"/api/v1/channels/{ch_a['id']}/messages", headers=b_h).status_code == 403
+
+    # 10. Unauthenticated requests rejected with 401
+    for url in (
+        "/api/v1/workspaces",
+        "/api/v1/projects/shared",
+        f"/api/v1/projects/{proj_a_shared['id']}",
+        f"/api/v1/projects/{proj_a_shared['id']}/tasks",
+        "/api/v1/project-invitations/pending",
+    ):
+        assert client.get(url).status_code == 401
+
+    # 11 & 12. Unauthorized users & unshared files / restricted files cannot be read or downloaded
+    secret_file = client.post(
+        f"/api/v1/projects/{proj_a_secret['id']}/files/upload",
+        headers=a_h,
+        files={"file": ("secret.txt", b"top-secret", "text/plain")},
+    ).json()
+    restricted_file = client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/files/upload",
+        headers=a_h,
+        data={"visibility": "restricted"},
+        files={"file": ("board-pack.txt", b"restricted-pack", "text/plain")},
+    ).json()
+    shared_file = client.post(
+        f"/api/v1/projects/{proj_a_shared['id']}/files/upload",
+        headers=a_h,
+        data={"visibility": "workspace"},  # Must coerce to "project", never workspace-wide
+        files={"file": ("notes.txt", b"shared-notes", "text/plain")},
+    ).json()
+    assert shared_file["visibility"] == "project"
+
+    # User C (member of proj_a_shared) CANNOT download secret_file OR restricted_file
+    assert client.get(f"/api/v1/files/{secret_file['id']}", headers=c_h).status_code == 403
+    assert client.get(f"/api/v1/files/{secret_file['id']}/download", headers=c_h).status_code == 403
+    assert client.get(f"/api/v1/files/{restricted_file['id']}/download", headers=c_h).status_code == 403
+    assert client.get(f"/api/v1/files/{shared_file['id']}/download", headers=c_h).status_code == 200
+    # Removed User B CANNOT download even shared_file
+    assert client.get(f"/api/v1/files/{shared_file['id']}/download", headers=b_h).status_code == 403
+    # Unauthenticated download blocked
+    assert client.get(f"/api/v1/files/{shared_file['id']}/download").status_code == 401
+
+    # Verify PostgreSQL / Supabase RLS policy file covers every sensitive table and storage bucket
+    rls_path = Path(__file__).resolve().parents[2] / "supabase" / "rls_policies.sql"
+    rls_sql = rls_path.read_text(encoding="utf-8")
+    for helper in (
+        "is_workspace_owner",
+        "is_project_owner",
+        "is_project_member",
+        "has_project_permission",
+        "is_dm_participant",
+        "can_access_file",
+    ):
+        assert f"public.{helper}(" in rls_sql
+    for tbl in (
+        "public.workspaces",
+        "public.projects",
+        "public.project_members",
+        "public.project_invitations",
+        "public.tasks",
+        "public.file_items",
+        "public.folders",
+        "public.channels",
+        "public.messages",
+        "storage.objects",
+    ):
+        assert f"ENABLE ROW LEVEL SECURITY" in rls_sql
+        assert f"ON {tbl}" in rls_sql
+    assert "public.can_view_user_summary(" in rls_sql
+    assert "public.get_my_project_invitations(" in rls_sql
+
+
+def test_project_invitation_inviter_identity_and_notifications(client: TestClient):
+    """Verify full inviter identity (name, email, avatar), notifications, legacy recovery, and access control."""
+    sender_h, sender = _register_and_headers(client, "rahul.sharma@outpost.dev", "rahulsharma", "Rahul Sharma")
+    recv_h, recv = _register_and_headers(client, "ananya.rao@outpost.dev", "ananyarao", "Ananya Rao")
+    other_h, _ = _register_and_headers(client, "third.user@outpost.dev", "thirduser", "Third User")
+
+    # Upload sender avatar so inviter profile picture is populated
+    valid_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+    av_res = client.post(
+        "/api/v1/users/me/avatar",
+        headers=sender_h,
+        files={"file": ("rahul.png", valid_png, "image/png")},
+    )
+    assert av_res.status_code == 200
+    sender_avatar = av_res.json()["avatar_url"]
+
+    ws = client.get("/api/v1/workspaces", headers=sender_h).json()[0]
+    proj = client.post(
+        f"/api/v1/workspaces/{ws['id']}/projects",
+        headers=sender_h,
+        json={"name": "OUTPOST Website Redesign", "key": "OWR"},
+    ).json()
+    roles = {r["name"]: r for r in client.get(f"/api/v1/projects/{proj['id']}/roles", headers=sender_h).json()}
+
+    # Non-member cannot invite
+    assert (
+        client.post(
+            f"/api/v1/projects/{proj['id']}/invitations",
+            headers=other_h,
+            json={"email": "ananya.rao@outpost.dev", "role_id": roles["Editor"]["id"]},
+        ).status_code
+        == 403
+    )
+
+    # Sender invites Ananya
+    inv_res = client.post(
+        f"/api/v1/projects/{proj['id']}/invitations",
+        headers=sender_h,
+        json={"email": "ananya.rao@outpost.dev", "role_id": roles["Editor"]["id"]},
+    )
+    assert inv_res.status_code == 201, inv_res.text
+    inv = inv_res.json()
+    assert inv["inviter_id"] == sender["user"]["id"]
+    assert inv["inviter"]["full_name"] == "Rahul Sharma"
+    assert inv["inviter"]["email"] == "rahul.sharma@outpost.dev"
+    assert inv["inviter"]["avatar_url"] == sender_avatar
+
+    # Pending invitations for recipient include full inviter identity
+    pending = client.get("/api/v1/project-invitations/pending", headers=recv_h).json()
+    match = next(i for i in pending if i["id"] == inv["id"])
+    assert match["project_name"] == "OUTPOST Website Redesign"
+    assert match["inviter"]["full_name"] == "Rahul Sharma"
+    assert match["inviter"]["email"] == "rahul.sharma@outpost.dev"
+    assert match["inviter"]["avatar_url"] == sender_avatar
+
+    # Token lookup by recipient returns full inviter details; third party gets 403
+    tok_res = client.get(f"/api/v1/project-invitations/{inv['token']}", headers=recv_h)
+    assert tok_res.status_code == 200
+    assert tok_res.json()["inviter"]["full_name"] == "Rahul Sharma"
+    assert tok_res.json()["inviter"]["email"] == "rahul.sharma@outpost.dev"
+    assert client.get(f"/api/v1/project-invitations/{inv['token']}", headers=other_h).status_code == 403
+    assert client.get("/api/v1/project-invitations/pending", headers=other_h).json() == []
+
+    # Notification includes actor (inviter) + structured invitation metadata
+    notifs = client.get("/api/v1/notifications", headers=recv_h).json()
+    inv_notif = next(n for n in notifs if n["type"] == "invitation" and inv["token"] in (n["link"] or ""))
+    assert inv_notif["actor"]["full_name"] == "Rahul Sharma"
+    assert inv_notif["actor"]["email"] == "rahul.sharma@outpost.dev"
+    assert inv_notif["actor"]["avatar_url"] == sender_avatar
+    assert inv_notif["invitation"]["status"] == "pending"
+    assert inv_notif["invitation"]["project_name"] == "OUTPOST Website Redesign"
+    assert inv_notif["invitation"]["role_name"] == "Editor"
+
+    # Legacy recovery: even if a historical notification lost actor_id, list_notifications restores inviter via invitation
+    from sqlalchemy import text as sa_text
+    from app.db.session import SessionLocal
+
+    with SessionLocal() as db:
+        db.execute(
+            sa_text("UPDATE notifications SET actor_id = NULL WHERE id = :nid"),
+            {"nid": inv_notif["id"]},
+        )
+        db.commit()
+
+    recovered_notifs = client.get("/api/v1/notifications", headers=recv_h).json()
+    rec_notif = next(n for n in recovered_notifs if n["id"] == inv_notif["id"])
+    assert rec_notif["actor"]["full_name"] == "Rahul Sharma"
+    assert rec_notif["actor"]["email"] == "rahul.sharma@outpost.dev"
+
+    # Declining invitation marks notification read and updates invitation status to rejected
+    dec_res = client.post(f"/api/v1/project-invitations/{inv['token']}/decline", headers=recv_h)
+    assert dec_res.status_code == 200
+    after_dec = client.get("/api/v1/notifications", headers=recv_h).json()
+    dec_notif = next(n for n in after_dec if n["id"] == inv_notif["id"])
+    assert dec_notif["is_read"] is True
+    assert dec_notif["invitation"]["status"] == "rejected"
+
+
 
 
 

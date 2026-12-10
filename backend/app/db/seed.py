@@ -70,25 +70,39 @@ def seed_demo_data(db: Session) -> None:
         UserPresence(user_id=liam.id, manual_status="away", is_online=False),
     ])
 
-    # 2. Demo Workspace
+    # 2. Private Demo Workspaces (1 owner per workspace — strict workspace isolation)
     workspace = Workspace(
         name="Acme Engineering",
         slug="acme-engineering",
-        description="Core engineering workspace for platform infrastructure, web client, and developer APIs.",
+        description="Alex's private developer workspace for platform infrastructure.",
         icon_color="#6366f1",
         owner_id=alex.id,
     )
-    db.add(workspace)
+    maya_ws = Workspace(
+        name="Maya's Workspace",
+        slug="mayachen-workspace",
+        description="Maya's private design systems and UI engineering workspace.",
+        icon_color="#10b981",
+        owner_id=maya.id,
+    )
+    liam_ws = Workspace(
+        name="Liam's Workspace",
+        slug="liamokafor-workspace",
+        description="Liam's private backend infrastructure workspace.",
+        icon_color="#0ea5e9",
+        owner_id=liam.id,
+    )
+    db.add_all([workspace, maya_ws, liam_ws])
     db.flush()
 
     db.add_all([
         WorkspaceMember(workspace_id=workspace.id, user_id=alex.id, role="owner"),
-        WorkspaceMember(workspace_id=workspace.id, user_id=maya.id, role="admin"),
-        WorkspaceMember(workspace_id=workspace.id, user_id=liam.id, role="member"),
+        WorkspaceMember(workspace_id=maya_ws.id, user_id=maya.id, role="owner"),
+        WorkspaceMember(workspace_id=liam_ws.id, user_id=liam.id, role="owner"),
     ])
     db.flush()
 
-    # 3. Projects
+    # 3. Projects (owned in each creator's private workspace, shared explicitly at project level)
     core_proj = Project(
         workspace_id=workspace.id,
         name="DevSpace Core Platform",
@@ -105,7 +119,7 @@ def seed_demo_data(db: Session) -> None:
         created_by_id=alex.id,
     )
     ui_proj = Project(
-        workspace_id=workspace.id,
+        workspace_id=maya_ws.id,
         name="Design System & Web App",
         key="UI",
         description="Charcoal dark-first component library, Kanban board, and shared Drive explorer.",
@@ -120,13 +134,16 @@ def seed_demo_data(db: Session) -> None:
     db.add_all([core_proj, ui_proj])
     db.flush()
 
-    for proj in (core_proj, ui_proj):
-        roles = ensure_project_default_roles(db, proj.id)
-        db.add_all([
-            ProjectMember(project_id=proj.id, user_id=alex.id, role="owner", role_id=roles["owner"].id),
-            ProjectMember(project_id=proj.id, user_id=maya.id, role="admin", role_id=roles["admin"].id),
-            ProjectMember(project_id=proj.id, user_id=liam.id, role="developer", role_id=roles["developer"].id),
-        ])
+    core_roles = ensure_project_default_roles(db, core_proj.id)
+    ui_roles = ensure_project_default_roles(db, ui_proj.id)
+    db.add_all([
+        ProjectMember(project_id=core_proj.id, user_id=alex.id, role="owner", role_id=core_roles["owner"].id),
+        ProjectMember(project_id=core_proj.id, user_id=maya.id, role="admin", role_id=core_roles["admin"].id),
+        ProjectMember(project_id=core_proj.id, user_id=liam.id, role="editor", role_id=core_roles["editor"].id),
+        ProjectMember(project_id=ui_proj.id, user_id=maya.id, role="owner", role_id=ui_roles["owner"].id),
+        ProjectMember(project_id=ui_proj.id, user_id=alex.id, role="admin", role_id=ui_roles["admin"].id),
+        ProjectMember(project_id=ui_proj.id, user_id=liam.id, role="editor", role_id=ui_roles["editor"].id),
+    ])
     db.flush()
 
     # 4. Channels & Messages
@@ -152,7 +169,7 @@ def seed_demo_data(db: Session) -> None:
         created_by_id=alex.id,
     )
     ch_ui = Channel(
-        workspace_id=workspace.id,
+        workspace_id=maya_ws.id,
         project_id=ui_proj.id,
         name="design-critique",
         topic="Component specs, contrast audits, and layout reviews",
@@ -194,7 +211,7 @@ def seed_demo_data(db: Session) -> None:
         created_at=now - timedelta(minutes=50),
     )
     m5 = Message(
-        workspace_id=workspace.id,
+        workspace_id=maya_ws.id,
         channel_id=ch_ui.id,
         sender_id=maya.id,
         content="Checklist for the Drive file preview modal: JSON syntax highlighting, Markdown reading view, and inline image zoom.",
@@ -389,7 +406,7 @@ def seed_demo_data(db: Session) -> None:
         labels=["security"],
     )
     t6 = Task(
-        workspace_id=workspace.id,
+        workspace_id=maya_ws.id,
         project_id=ui_proj.id,
         title="Build keyboard-accessible Kanban card move menu",
         description="Allow moving cards across columns via both drag-and-drop and keyboard column selector.",
