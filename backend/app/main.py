@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, WebSocket, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 from app.api.v1.router import api_router
 from app.core.config import get_settings
@@ -29,6 +29,30 @@ _INSECURE_JWT_PREFIX = "devspace-local-insecure"
 _last_heartbeat_persist: dict[str, float] = {}
 
 
+def _ensure_dev_user_columns() -> None:
+    """Ensure new profile columns exist on pre-existing dev SQLite databases."""
+    try:
+        inspector = inspect(engine)
+        if "users" not in inspector.get_table_names():
+            return
+        existing = {col["name"] for col in inspector.get_columns("users")}
+        alters = []
+        if "cover_url" not in existing:
+            alters.append("ALTER TABLE users ADD COLUMN cover_url VARCHAR(500)")
+        if "department" not in existing:
+            alters.append("ALTER TABLE users ADD COLUMN department VARCHAR(100)")
+        if "location" not in existing:
+            alters.append("ALTER TABLE users ADD COLUMN location VARCHAR(120)")
+        if "show_email" not in existing:
+            alters.append("ALTER TABLE users ADD COLUMN show_email BOOLEAN NOT NULL DEFAULT 0")
+        if alters:
+            with engine.begin() as conn:
+                for stmt in alters:
+                    conn.execute(text(stmt))
+    except Exception as exc:
+        logger.warning("Could not verify dev user columns: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logger.info("Starting %s backend (%s)", settings.APP_NAME, settings.ENVIRONMENT)
@@ -42,6 +66,7 @@ async def lifespan(_app: FastAPI):
 
     if settings.ENVIRONMENT.lower() != "production":
         Base.metadata.create_all(bind=engine)
+        _ensure_dev_user_columns()
 
     if settings.SEED_DEMO_DATA:
         db = SessionLocal()

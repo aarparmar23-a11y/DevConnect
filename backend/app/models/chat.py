@@ -33,9 +33,12 @@ class ChannelReadState(Base, UUIDMixin):
 
 class DirectMessageThread(Base, UUIDMixin):
     __tablename__ = "direct_message_threads"
-    __table_args__ = (UniqueConstraint("workspace_id", "user_a_id", "user_b_id", name="uq_dm_thread_pair"),)
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_a_id", "user_b_id", name="uq_dm_thread_pair"),
+        Index("ix_dm_thread_users_pair", "user_a_id", "user_b_id"),
+    )
 
-    workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True)
     user_a_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     user_b_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
@@ -59,9 +62,11 @@ class Message(Base, UUIDMixin, TimestampMixin):
     __table_args__ = (
         Index("ix_messages_channel_created", "channel_id", "created_at"),
         Index("ix_messages_dm_created", "dm_thread_id", "created_at"),
+        Index("ix_messages_channel_sender_created", "channel_id", "sender_id", "created_at"),
+        Index("ix_messages_dm_sender_created", "dm_thread_id", "sender_id", "created_at"),
     )
 
-    workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True, index=True)
     channel_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("channels.id", ondelete="CASCADE"), nullable=True, index=True)
     dm_thread_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("direct_message_threads.id", ondelete="CASCADE"), nullable=True, index=True)
     sender_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -18,6 +19,7 @@ import {
   Settings,
   Sun,
   Terminal,
+  User as UserIcon,
   Users,
   X,
 } from 'lucide-react';
@@ -28,10 +30,11 @@ import { useWS } from '../../contexts/WebSocketContext';
 import { useToast } from '../../contexts/ToastContext';
 import { apiFetch } from '../../api/client';
 import { PresenceStatus, ProjectInvitation } from '../../types';
-import { Avatar, Button, Input, Modal, PresenceDot, Textarea } from '../ui/Primitives';
+import { Avatar, Badge, Button, Input, Modal, PresenceDot, Textarea } from '../ui/Primitives';
 import { GlobalSearchModal } from '../GlobalSearchModal';
 import { NotificationBell } from '../NotificationBell';
 import { BrandLogo } from '../ui/BrandLogo';
+import { AccountDropdown } from './AccountDropdown';
 
 const SIDEBAR_STORAGE_KEY = 'devspace_sidebar_collapsed';
 
@@ -46,6 +49,7 @@ export function AppShell() {
     selectWorkspace,
     refreshWorkspaces,
     refreshProjects,
+    refreshInvites,
   } = useWorkspace();
   const { connected: wsConnected, getUserPresence, updatePresence, subscribe } = useWS();
   const { pushToast } = useToast();
@@ -63,8 +67,11 @@ export function AppShell() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [wsDropdownOpen, setWsDropdownOpen] = useState(false);
   const [presenceMenuOpen, setPresenceMenuOpen] = useState(false);
+  const wsDropdownRef = useRef<HTMLDivElement>(null);
+  const presenceMenuRef = useRef<HTMLDivElement>(null);
   const [pendingProjectInvites, setPendingProjectInvites] = useState<ProjectInvitation[]>([]);
   const [newWsOpen, setNewWsOpen] = useState(false);
+  const [workspacesModalOpen, setWorkspacesModalOpen] = useState(false);
   const [newProjOpen, setNewProjOpen] = useState(false);
 
   const [wsName, setWsName] = useState('');
@@ -91,30 +98,71 @@ export function AppShell() {
   useEffect(() => {
     setMobileNavOpen(false);
     setPresenceMenuOpen(false);
+    setWsDropdownOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!wsDropdownOpen && !presenceMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (wsDropdownOpen && wsDropdownRef.current && !wsDropdownRef.current.contains(target)) {
+        setWsDropdownOpen(false);
+      }
+      if (presenceMenuOpen && presenceMenuRef.current && !presenceMenuRef.current.contains(target)) {
+        setPresenceMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setWsDropdownOpen(false);
+        setPresenceMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [wsDropdownOpen, presenceMenuOpen]);
+
+  const refreshProjectsRef = useRef(refreshProjects);
+  refreshProjectsRef.current = refreshProjects;
+  const refreshInvitesRef = useRef(refreshInvites);
+  refreshInvitesRef.current = refreshInvites;
 
   useEffect(() => {
     if (!user) {
       setPendingProjectInvites([]);
       return;
     }
-    const loadProjectInvites = () => {
-      apiFetch<ProjectInvitation[]>('/project-invitations/pending')
+    const loadProjectInvites = (fresh = false) => {
+      apiFetch<ProjectInvitation[]>('/project-invitations/pending', { fresh })
         .then(setPendingProjectInvites)
         .catch(() => {});
     };
+    const onInvitesChanged = () => {
+      loadProjectInvites(true);
+      refreshInvitesRef.current();
+    };
     loadProjectInvites();
+    window.addEventListener('devspace:invitations-changed', onInvitesChanged);
     const unsub = subscribe((ev) => {
       if (ev.type === 'notification:new' && ev.notification?.type === 'invitation') {
-        loadProjectInvites();
+        loadProjectInvites(true);
+        refreshInvitesRef.current();
       }
       if (ev.type === 'member:added') {
-        loadProjectInvites();
-        refreshProjects();
+        loadProjectInvites(true);
+        refreshInvitesRef.current();
+        refreshProjectsRef.current();
       }
     });
-    return unsub;
-  }, [user?.id, subscribe, refreshProjects]);
+    return () => {
+      window.removeEventListener('devspace:invitations-changed', onInvitesChanged);
+      unsub();
+    };
+  }, [user?.id, subscribe]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -201,9 +249,10 @@ export function AppShell() {
       : 'offline';
 
     return (
-      <div className="flex flex-col h-full bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none overflow-hidden">
+      <div className="flex flex-col h-full bg-[var(--bg-surface)] border-r border-[var(--border-subtle)] select-none">
         {/* Top Brand + Workspace Switcher */}
         <div
+          ref={wsDropdownRef}
           className={`px-3 pt-4 pb-3 relative flex items-center ${
             collapsed ? 'justify-center flex-col gap-2' : 'justify-between gap-2'
           }`}
@@ -272,7 +321,7 @@ export function AppShell() {
           {wsDropdownOpen && (
             <div
               className={`absolute ${
-                collapsed ? 'left-14 top-3 w-60' : 'left-3 right-3 top-16'
+                collapsed ? 'left-full ml-2 top-3 w-60' : 'left-3 right-3 top-16'
               } z-50 rounded-xl surface-elevated border border-[var(--border-strong)] shadow-2xl p-1.5 space-y-0.5`}
             >
               <div className="px-2.5 py-1.5 text-[11px] font-medium text-muted">Workspaces</div>
@@ -331,6 +380,15 @@ export function AppShell() {
             >
               <Bell className="w-4 h-4 shrink-0" />
               {!collapsed && <span className="truncate">Notifications</span>}
+            </NavLink>
+            <NavLink
+              to="/app/chat"
+              className={navLinkClass}
+              title="Direct Messages"
+              aria-label="Direct Messages"
+            >
+              <MessageSquare className="w-4 h-4 shrink-0" />
+              {!collapsed && <span className="truncate">Messages</span>}
             </NavLink>
             <NavLink
               to="/app/settings"
@@ -497,6 +555,7 @@ export function AppShell() {
 
         {/* Current User Footer + Presence Status Selector */}
         <div
+          ref={presenceMenuRef}
           className={`relative px-3 py-3 border-t border-[var(--border-subtle)] flex items-center ${
             collapsed ? 'flex-col gap-2' : 'justify-between gap-2'
           }`}
@@ -505,8 +564,8 @@ export function AppShell() {
             <div
               role="menu"
               aria-label="Set presence status"
-              className={`absolute bottom-full mb-2 ${
-                collapsed ? 'left-2' : 'left-3 right-3'
+              className={`absolute ${
+                collapsed ? 'left-full bottom-2 ml-2' : 'bottom-full mb-2 left-3 right-3'
               } w-56 surface-elevated border border-[var(--border-strong)] rounded-xl shadow-2xl p-1.5 z-50 space-y-0.5`}
             >
               <div className="px-2.5 py-1 text-[11px] font-medium text-muted">Set Status</div>
@@ -551,12 +610,20 @@ export function AppShell() {
               })}
               <div className="border-t border-[var(--border-subtle)] my-1" />
               <Link
+                to="/profile"
+                onClick={() => setPresenceMenuOpen(false)}
+                className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-secondary hover:bg-[var(--bg-hover)] hover:text-primary"
+              >
+                <UserIcon className="w-3.5 h-3.5" />
+                My Profile
+              </Link>
+              <Link
                 to="/app/settings"
                 onClick={() => setPresenceMenuOpen(false)}
                 className="flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-secondary hover:bg-[var(--bg-hover)] hover:text-primary"
               >
                 <Settings className="w-3.5 h-3.5" />
-                Profile &amp; Preferences
+                Settings
               </Link>
               <button
                 type="button"
@@ -615,7 +682,7 @@ export function AppShell() {
     <div className="h-[100dvh] flex overflow-hidden surface-canvas">
       {/* Desktop Collapsible Sidebar */}
       <aside
-        className={`hidden md:block shrink-0 h-full transition-[width] duration-200 ease-out ${
+        className={`hidden md:block relative z-30 shrink-0 h-full transition-[width] duration-200 ease-out ${
           sidebarCollapsed ? 'w-16' : 'w-64'
         }`}
       >
@@ -710,13 +777,14 @@ export function AppShell() {
 
             <NotificationBell />
 
-            <Link
-              to="/app/settings"
-              title={user?.full_name || 'Account'}
-              className="shrink-0 hover:opacity-90 transition-opacity"
-            >
-              <Avatar name={user?.full_name || 'U'} avatarUrl={user?.avatar_url} size="sm" />
-            </Link>
+            <AccountDropdown
+              user={user}
+              presence={wsConnected ? getUserPresence(user?.id, user?.presence_status) : 'offline'}
+              onOpenWorkspaces={() => setWorkspacesModalOpen(true)}
+              onSignOut={() => {
+                void logout();
+              }}
+            />
           </div>
         </header>
 
@@ -727,6 +795,90 @@ export function AppShell() {
       </div>
 
       <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
+
+      {/* My Workspaces Modal */}
+      <Modal
+        open={workspacesModalOpen}
+        onClose={() => setWorkspacesModalOpen(false)}
+        title="My Workspaces"
+      >
+        <div className="space-y-4">
+          <div className="space-y-2 max-h-72 overflow-y-auto scroll-region">
+            {workspaces.length === 0 ? (
+              <p className="text-xs text-muted py-4 text-center">
+                No workspaces found yet. Create one to get started.
+              </p>
+            ) : (
+              workspaces.map((ws) => {
+                const isActive = ws.id === activeWorkspace?.id;
+                return (
+                  <button
+                    key={ws.id}
+                    type="button"
+                    onClick={() => {
+                      selectWorkspace(ws.id);
+                      setWorkspacesModalOpen(false);
+                      navigate('/app');
+                    }}
+                    className={`w-full flex items-center justify-between gap-3 px-3.5 py-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[var(--bg-elevated)] border-[var(--border-strong)]'
+                        : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'
+                    }`}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            isActive ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'
+                          }`}
+                        />
+                        <span className="text-[13px] font-semibold text-primary truncate">
+                          {ws.name}
+                        </span>
+                        {isActive && <Badge tone="success">Active</Badge>}
+                      </div>
+                      <p className="text-xs text-secondary truncate mt-1">
+                        {ws.description || 'Workspace'}
+                      </p>
+                      <div className="flex items-center gap-3 mt-1.5 text-[11px] font-mono text-muted tabular-nums">
+                        <span>{ws.project_count} projects</span>
+                        <span>·</span>
+                        <span>{ws.member_count} members</span>
+                      </div>
+                    </div>
+                    {ws.current_user_role && (
+                      <Badge className="capitalize shrink-0">{ws.current_user_role}</Badge>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setWorkspacesModalOpen(false);
+                navigate('/app/settings');
+              }}
+            >
+              Manage Active Workspace
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => {
+                setWorkspacesModalOpen(false);
+                setNewWsOpen(true);
+              }}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Create Workspace
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Create Workspace Modal */}
       <Modal open={newWsOpen} onClose={() => setNewWsOpen(false)} title="Create Workspace">

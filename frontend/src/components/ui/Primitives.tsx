@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { Loader2, X } from 'lucide-react';
+import { resolveMediaUrl } from '../../api/client';
 import { PresenceStatus } from '../../types';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -172,18 +173,22 @@ export function Avatar({
   avatarUrl,
   size = 'md',
   presence,
+  className = '',
 }: {
   name: string;
   avatarUrl?: string | null;
-  size?: 'xs' | 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   presence?: PresenceStatus | 'idle';
+  className?: string;
 }) {
   const sizes = {
     xs: 'w-5 h-5 text-[9px]',
     sm: 'w-7 h-7 text-[11px]',
     md: 'w-8 h-8 text-xs',
     lg: 'w-11 h-11 text-sm',
+    xl: 'w-20 h-20 sm:w-24 sm:h-24 text-2xl',
   };
+  const resolvedAvatarUrl = resolveMediaUrl(avatarUrl);
   const initials = name
     .split(' ')
     .filter(Boolean)
@@ -211,14 +216,20 @@ export function Avatar({
     dnd: 'Do Not Disturb',
     offline: 'Offline',
   };
+  const dotSizes =
+    size === 'xl'
+      ? 'bottom-1 right-1 w-4 h-4 ring-[3px]'
+      : '-bottom-0.5 -right-0.5 w-2.5 h-2.5 ring-2';
 
   return (
-    <div className="relative inline-flex shrink-0">
-      {avatarUrl ? (
+    <div className={`relative inline-flex w-fit shrink-0 ${className}`}>
+      {resolvedAvatarUrl ? (
         <img
-          src={avatarUrl}
+          src={resolvedAvatarUrl}
           alt={name}
-          className={`${sizes[size]} rounded-full object-cover border border-[var(--border-subtle)]`}
+          loading="lazy"
+          decoding="async"
+          className={`${sizes[size]} rounded-full object-cover border border-[var(--border-subtle)] bg-[var(--bg-elevated)]`}
         />
       ) : (
         <div
@@ -231,7 +242,7 @@ export function Avatar({
       {normalized && (
         <span
           title={`Status: ${presenceLabels[normalized]}`}
-          className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-[var(--bg-surface)] flex items-center justify-center ${presenceColors[normalized]}`}
+          className={`absolute ${dotSizes} rounded-full ring-[var(--bg-surface)] flex items-center justify-center ${presenceColors[normalized]}`}
         >
           {normalized === 'dnd' && (
             <span className="w-1.5 h-[1.5px] bg-white rounded-full block" />

@@ -104,9 +104,6 @@ def list_project_roles(
     db: Session = Depends(get_db),
 ):
     require_project_permission(db, project_id, current_user.id, "view_project")
-    ensure_project_default_roles(db, project_id)
-    if db.new or db.dirty:
-        db.commit()
     roles = (
         db.query(ProjectRole)
         .options(selectinload(ProjectRole.permissions))
@@ -114,6 +111,18 @@ def list_project_roles(
         .order_by(ProjectRole.position.asc(), ProjectRole.created_at.asc())
         .all()
     )
+    default_slugs = {"owner", "admin", "developer", "designer", "tester", "member", "viewer"}
+    if not default_slugs.issubset({r.slug for r in roles}):
+        ensure_project_default_roles(db, project_id)
+        if db.new or db.dirty:
+            db.commit()
+        roles = (
+            db.query(ProjectRole)
+            .options(selectinload(ProjectRole.permissions))
+            .filter(ProjectRole.project_id == project_id)
+            .order_by(ProjectRole.position.asc(), ProjectRole.created_at.asc())
+            .all()
+        )
     counts = dict(
         db.query(ProjectMember.role_id, func.count(ProjectMember.id))
         .filter(ProjectMember.project_id == project_id, ProjectMember.role_id.isnot(None))
@@ -448,19 +457,25 @@ def search_users_for_project_invite(
     db: Session = Depends(get_db),
 ):
     require_project_permission(db, project_id, current_user.id, "invite_members")
-    term = q.strip().lower()
-    if not term:
+    raw_q = q.strip()
+    clean = raw_q.lstrip("@").strip().lower()
+    if not clean:
         return []
-    like_term = f"%{term}%"
+    like_term = f"%{clean}%"
+    is_exact_email = "@" in raw_q and not raw_q.startswith("@") and "." in raw_q.split("@", 1)[1]
+    filters = [
+        func.lower(User.username).like(like_term),
+        func.lower(User.full_name).like(like_term),
+    ]
+    if is_exact_email:
+        filters.append(func.lower(User.email) == raw_q.lower())
+
     users = (
         db.query(User)
         .filter(
             User.is_active == True,  # noqa: E712
-            or_(
-                func.lower(User.username).like(like_term),
-                func.lower(User.full_name).like(like_term),
-                func.lower(User.email) == term,
-            ),
+            User.id != current_user.id,
+            or_(*filters),
         )
         .order_by(User.full_name.asc())
         .limit(12)
@@ -548,7 +563,10 @@ def create_project_invitation(
             status_code=400, detail="Provide a username, email address, or user_id"
         )
 
+    now = datetime.now(timezone.utc)
     if target_user:
+        if target_user.id == current_user.id:
+            raise HTTPException(status_code=400, detail="You cannot invite yourself")
         existing_pm = (
             db.query(ProjectMember)
             .filter(
@@ -562,35 +580,53 @@ def create_project_invitation(
                 status_code=409,
                 detail=f"@{target_user.username} is already a member of this project",
             )
-        dup_inv = (
+        pending_dups = (
             db.query(ProjectInvitation)
             .filter(
                 ProjectInvitation.project_id == project_id,
                 ProjectInvitation.invited_user_id == target_user.id,
                 ProjectInvitation.status == "pending",
             )
-            .first()
+            .all()
         )
-        if dup_inv:
-            raise HTTPException(
-                status_code=409,
-                detail=f"An active invitation for @{target_user.username} is already pending",
+        for dup_inv in pending_dups:
+            exp = (
+                dup_inv.expires_at
+                if dup_inv.expires_at.tzinfo
+                else dup_inv.expires_at.replace(tzinfo=timezone.utc)
             )
+            if exp < now:
+                dup_inv.status = "expired"
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"An active invitation for @{target_user.username} is already pending",
+                )
     elif invited_email:
-        dup_inv = (
+        if invited_email == current_user.email.lower():
+            raise HTTPException(status_code=400, detail="You cannot invite yourself")
+        pending_dups = (
             db.query(ProjectInvitation)
             .filter(
                 ProjectInvitation.project_id == project_id,
                 func.lower(ProjectInvitation.invited_email) == invited_email,
                 ProjectInvitation.status == "pending",
             )
-            .first()
+            .all()
         )
-        if dup_inv:
-            raise HTTPException(
-                status_code=409,
-                detail="An active invitation for this email is already pending",
+        for dup_inv in pending_dups:
+            exp = (
+                dup_inv.expires_at
+                if dup_inv.expires_at.tzinfo
+                else dup_inv.expires_at.replace(tzinfo=timezone.utc)
             )
+            if exp < now:
+                dup_inv.status = "expired"
+            else:
+                raise HTTPException(
+                    status_code=409,
+                    detail="An active invitation for this email is already pending",
+                )
 
     token = secrets.token_urlsafe(24)
     inv = ProjectInvitation(

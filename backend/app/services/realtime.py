@@ -75,19 +75,33 @@ def push_notification_ws(notif: Notification, actor: Optional[User] = None) -> N
 
 
 def resolve_mentioned_project_users(
-    db: Session, project_id: str, text: str, exclude_user_id: Optional[str] = None
+    db: Session,
+    project_id: str,
+    text: str,
+    explicit_user_ids: Optional[list[str]] = None,
+    exclude_user_id: Optional[str] = None,
 ) -> list[User]:
-    """Find authorized project members mentioned via @username in text."""
+    """Find authorized project members mentioned via @username in text or explicit user IDs."""
     usernames = {m.lower() for m in MENTION_RE.findall(text or "")}
-    if not usernames:
+    clean_ids = {uid for uid in (explicit_user_ids or []) if uid}
+    if not usernames and not clean_ids:
         return []
+
+    from sqlalchemy import func, or_
+
+    conditions = []
+    if usernames:
+        conditions.append(func.lower(User.username).in_(usernames))
+    if clean_ids:
+        conditions.append(User.id.in_(clean_ids))
+
     members = (
         db.query(User)
         .join(ProjectMember, ProjectMember.user_id == User.id)
         .filter(
             ProjectMember.project_id == project_id,
-            User.username.in_(usernames),
             User.is_active.is_(True),
+            or_(*conditions),
         )
         .all()
     )

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { createPortal } from 'react-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Calendar as CalendarIcon,
@@ -31,6 +32,8 @@ import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
 import { resolveProjectPermissions } from '../utils/permissions';
 import { LabelManagerPanel } from '../components/LabelManagerPanel';
+import { MentionField, resolveMentionedMemberIds } from '../components/MentionField';
+import { MentionText } from '../components/ui/MentionText';
 import {
   Project,
   ProjectMember,
@@ -231,6 +234,7 @@ function loadStoredMeta(projectId?: string): Record<string, ExtendedTaskMeta> {
 
 export function ScheduleNoticeboardPage() {
   const { projectId } = useParams<{ projectId: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const { activeWorkspace } = useWorkspace();
   const { pushToast } = useToast();
@@ -308,6 +312,12 @@ export function ScheduleNoticeboardPage() {
 
   // Card / Notice action menus & modals
   const [openMenuItemId, setOpenMenuItemId] = useState<string | null>(null);
+  const [openMenuAnchor, setOpenMenuAnchor] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+  const itemMenuPortalRef = useRef<HTMLDivElement | null>(null);
   const [menuSection, setMenuSection] = useState<
     'main' | 'priority' | 'assignee' | 'status' | 'labels'
   >('main');
@@ -325,12 +335,14 @@ export function ScheduleNoticeboardPage() {
   const [newLabels, setNewLabels] = useState<string[]>([]);
   const [newPinned, setNewPinned] = useState(false);
   const [newMentions, setNewMentions] = useState('');
+  const [newMentionedUserIds, setNewMentionedUserIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
 
   // View detail & comments modal
   const [viewItem, setViewItem] = useState<SyncedItem | null>(null);
   const [comments, setComments] = useState<TaskComment[]>([]);
   const [commentText, setCommentText] = useState('');
+  const [commentMentionedUserIds, setCommentMentionedUserIds] = useState<string[]>([]);
 
   // Edit modal
   const [editItem, setEditItem] = useState<SyncedItem | null>(null);
@@ -344,6 +356,7 @@ export function ScheduleNoticeboardPage() {
   const [detailLabels, setDetailLabels] = useState<string[]>([]);
   const [detailPinned, setDetailPinned] = useState(false);
   const [detailMentions, setDetailMentions] = useState('');
+  const [detailMentionedUserIds, setDetailMentionedUserIds] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
   const { perms, isLegacyBackend } = resolveProjectPermissions(project, activeWorkspace);
@@ -467,8 +480,8 @@ export function ScheduleNoticeboardPage() {
         ev.type === 'member:updated' ||
         ev.type === 'member:removed'
       ) {
-        apiFetch<Project>(`/projects/${projectId}`).then(setProject).catch(() => {});
-        apiFetch<ProjectMember[]>(`/projects/${projectId}/members`).then(setProjMembers).catch(() => {});
+        apiFetch<Project>(`/projects/${projectId}`, { fresh: true }).then(setProject).catch(() => {});
+        apiFetch<ProjectMember[]>(`/projects/${projectId}/members`, { fresh: true }).then(setProjMembers).catch(() => {});
       }
     });
 
@@ -481,17 +494,19 @@ export function ScheduleNoticeboardPage() {
   // Fallback refresh only on actual false -> true reconnect
   useEffect(() => {
     if (connected && !wasConnectedRef.current && projectId) {
-      apiFetch<TaskItem[]>(`/projects/${projectId}/tasks`).then(setItems).catch(() => {});
-      apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`).then(setLabels).catch(() => {});
+      apiFetch<TaskItem[]>(`/projects/${projectId}/tasks`, { fresh: true }).then(setItems).catch(() => {});
+      apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`, { fresh: true }).then(setLabels).catch(() => {});
     }
     wasConnectedRef.current = connected;
   }, [connected, projectId]);
 
-  // Close menus & popovers on outside click
+  // Close menus & popovers on outside click / Escape
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
       const target = e.target as Node;
-      setOpenMenuItemId(null);
+      if (!itemMenuPortalRef.current || !itemMenuPortalRef.current.contains(target)) {
+        setOpenMenuItemId(null);
+      }
       if (filterPopRef.current && !filterPopRef.current.contains(target)) {
         setFilterOpen(false);
       }
@@ -499,8 +514,19 @@ export function ScheduleNoticeboardPage() {
         setSettingsOpen(false);
       }
     };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenuItemId(null);
+        setFilterOpen(false);
+        setSettingsOpen(false);
+      }
+    };
     window.addEventListener('click', handleOutside);
-    return () => window.removeEventListener('click', handleOutside);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('click', handleOutside);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   useEffect(() => {
@@ -706,6 +732,7 @@ export function ScheduleNoticeboardPage() {
     setDetailLabels(t.labels || []);
     setDetailPinned(Boolean(t.is_pinned));
     setDetailMentions((t.mentions || []).join(', '));
+    setDetailMentionedUserIds(t.mentioned_user_ids || []);
   };
 
   const openCreateWithDate = (dateKey?: string, defaultLabel?: string) => {
@@ -719,8 +746,21 @@ export function ScheduleNoticeboardPage() {
     setNewLabels(defaultLabel && defaultLabel !== 'Uncategorized' ? [defaultLabel] : []);
     setNewPinned(mode === 'noticeboard');
     setNewMentions('');
+    setNewMentionedUserIds([]);
     setCreateOpen(true);
   };
+
+  useEffect(() => {
+    const linkedTaskId = searchParams.get('task');
+    if (!linkedTaskId || enrichedItems.length === 0) return;
+    const match = enrichedItems.find((t) => t.id === linkedTaskId);
+    if (match) {
+      void openViewItem(match);
+      const next = new URLSearchParams(searchParams);
+      next.delete('task');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, enrichedItems]);
 
   const handleCreateItem = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -742,6 +782,12 @@ export function ScheduleNoticeboardPage() {
           .map((s) => (s.startsWith('@') ? s : `@${s}`)),
       ])
     );
+    const structuredMentionIds = Array.from(
+      new Set([
+        ...newMentionedUserIds,
+        ...resolveMentionedMemberIds(`${newDesc} ${parsedMentions.join(' ')}`, projMembers),
+      ])
+    );
 
     try {
       const created = await apiFetch<TaskItem>(`/projects/${projectId}/tasks`, {
@@ -754,6 +800,7 @@ export function ScheduleNoticeboardPage() {
           assignee_id: newAssignee || null,
           due_date: effectiveEnd ? `${effectiveEnd}T12:00:00.000Z` : null,
           labels: newLabels,
+          mentioned_user_ids: structuredMentionIds,
         }),
       });
 
@@ -803,6 +850,12 @@ export function ScheduleNoticeboardPage() {
           .map((s) => (s.startsWith('@') ? s : `@${s}`)),
       ])
     );
+    const structuredMentionIds = Array.from(
+      new Set([
+        ...detailMentionedUserIds,
+        ...resolveMentionedMemberIds(`${detailDesc} ${parsedMentions.join(' ')}`, projMembers),
+      ])
+    );
 
     setMetaMap((prev) => ({
       ...prev,
@@ -824,6 +877,7 @@ export function ScheduleNoticeboardPage() {
         assignee_id: detailAssignee || null,
         due_date: effectiveEnd ? `${effectiveEnd}T12:00:00.000Z` : null,
         labels: detailLabels,
+        mentioned_user_ids: structuredMentionIds,
       },
       'Saved & synced across views'
     );
@@ -853,10 +907,19 @@ export function ScheduleNoticeboardPage() {
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viewItem || !commentText.trim()) return;
+    const structuredMentionIds = Array.from(
+      new Set([
+        ...commentMentionedUserIds,
+        ...resolveMentionedMemberIds(commentText, projMembers),
+      ])
+    );
     try {
       const c = await apiFetch<TaskComment>(`/tasks/${viewItem.id}/comments`, {
         method: 'POST',
-        body: JSON.stringify({ content: commentText }),
+        body: JSON.stringify({
+          content: commentText,
+          mentioned_user_ids: structuredMentionIds,
+        }),
       });
       const nextComments = comments.some((item) => item.id === c.id)
         ? comments
@@ -868,6 +931,7 @@ export function ScheduleNoticeboardPage() {
         )
       );
       setCommentText('');
+      setCommentMentionedUserIds([]);
     } catch (err: any) {
       pushToast(err.message || 'Could not post comment', 'error');
     }
@@ -995,31 +1059,66 @@ export function ScheduleNoticeboardPage() {
     });
   };
 
-  // Render an item's action menu (shared across Calendar & Noticeboard)
-  const renderItemMenu = (t: SyncedItem) => {
-    const menuOpen = openMenuItemId === t.id;
+  // Render an item's action menu (shared across Calendar & Noticeboard, portaled outside clipping cells)
+  const renderItemMenu = (t: SyncedItem, instanceKey?: string) => {
+    const menuIdKey = instanceKey || t.id;
+    const menuOpen = openMenuItemId === menuIdKey;
     const editable = canEditItem(t);
     const canLabelTask = canManageLabels || editable;
 
+    const handleTriggerClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+      e.stopPropagation();
+      if (menuOpen) {
+        setOpenMenuItemId(null);
+        setOpenMenuAnchor(null);
+        return;
+      }
+      const rect = e.currentTarget.getBoundingClientRect();
+      const menuWidth = 176;
+      const clampedLeft = Math.min(
+        Math.max(8, rect.right - menuWidth),
+        window.innerWidth - menuWidth - 8
+      );
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const openUp = spaceBelow < 260 && rect.top > spaceBelow;
+      setOpenMenuAnchor(
+        openUp
+          ? { left: clampedLeft, bottom: Math.max(8, window.innerHeight - rect.top + 4) }
+          : { left: clampedLeft, top: Math.min(window.innerHeight - 8, rect.bottom + 4) }
+      );
+      setOpenMenuItemId(menuIdKey);
+      setMenuSection('main');
+    };
+
     return (
-      <div className="relative" onClick={(e) => e.stopPropagation()}>
+      <div className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
         <button
           type="button"
           aria-label={`Actions for ${t.title}`}
-          onClick={() => {
-            setOpenMenuItemId(menuOpen ? null : t.id);
-            setMenuSection('main');
-          }}
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={handleTriggerClick}
           className="p-0.5 rounded-[2px] text-muted hover:text-primary hover:bg-[var(--bg-hover)] cursor-pointer"
         >
           <span className="text-[11px] font-mono leading-none px-0.5">•••</span>
         </button>
 
-        {menuOpen && (
-          <div
-            role="menu"
-            className="absolute right-0 top-full mt-1 w-44 surface-elevated border border-[var(--border-strong)] rounded-[4px] shadow-2xl p-1 z-30 text-xs"
-          >
+        {menuOpen &&
+          openMenuAnchor &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              ref={itemMenuPortalRef}
+              role="menu"
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                left: `${openMenuAnchor.left}px`,
+                top: openMenuAnchor.top !== undefined ? `${openMenuAnchor.top}px` : undefined,
+                bottom:
+                  openMenuAnchor.bottom !== undefined ? `${openMenuAnchor.bottom}px` : undefined,
+              }}
+              className="fixed w-44 max-h-72 overflow-y-auto scroll-region surface-elevated border border-[var(--border-strong)] rounded-lg shadow-2xl p-1 z-[80] text-xs"
+            >
             {menuSection === 'main' && (
               <>
                 <button
@@ -1244,8 +1343,9 @@ export function ScheduleNoticeboardPage() {
                 )}
               </>
             )}
-          </div>
-        )}
+            </div>,
+            document.body
+          )}
       </div>
     );
   };
@@ -1323,7 +1423,7 @@ export function ScheduleNoticeboardPage() {
             ]
           </span>
 
-          {renderItemMenu(t)}
+          {renderItemMenu(t, `${t.id}-${dayKey}`)}
         </div>
 
         {/* Optional quick properties controlled by Calendar Quick Settings */}
@@ -1354,12 +1454,19 @@ export function ScheduleNoticeboardPage() {
             </div>
 
             {calSettings.showAssignees && t.assignee && (
-              <Avatar
-                name={t.assignee.full_name}
-                avatarUrl={t.assignee.avatar_url}
-                size="xs"
-                presence={getUserPresence(t.assignee.id, t.assignee.presence_status)}
-              />
+              <Link
+                to={`/profile/${encodeURIComponent(t.assignee.username)}`}
+                onClick={(e) => e.stopPropagation()}
+                title={`${t.assignee.full_name} (@${t.assignee.username})`}
+                className="shrink-0 hover:opacity-85 transition-opacity"
+              >
+                <Avatar
+                  name={t.assignee.full_name}
+                  avatarUrl={t.assignee.avatar_url}
+                  size="xs"
+                  presence={getUserPresence(t.assignee.id, t.assignee.presence_status)}
+                />
+              </Link>
             )}
           </div>
         )}
@@ -1985,7 +2092,7 @@ export function ScheduleNoticeboardPage() {
                             {t.title}
                           </button>
                         </div>
-                        {renderItemMenu(t)}
+                        {renderItemMenu(t, `${t.id}-unscheduled`)}
                       </div>
 
                       <div className="flex items-center justify-between gap-2 text-[10px] text-muted pl-5">
@@ -2089,7 +2196,7 @@ export function ScheduleNoticeboardPage() {
                             notice.mentions &&
                             notice.mentions.length > 0 && (
                               <span className="font-mono text-[10px] text-[var(--accent)]">
-                                {notice.mentions.join(' ')}
+                                <MentionText text={notice.mentions.join(' ')} />
                               </span>
                             )}
                         </div>
@@ -2103,9 +2210,17 @@ export function ScheduleNoticeboardPage() {
                             </span>
                           )}
                           {noticeSettings.showAuthor && (
-                            <span className="text-secondary">
-                              {notice.reporter?.full_name || notice.assignee?.full_name || 'Team'}
-                            </span>
+                            (notice.reporter || notice.assignee) ? (
+                              <Link
+                                to={`/profile/${encodeURIComponent((notice.reporter || notice.assignee)!.username)}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className="text-secondary hover:text-primary hover:underline"
+                              >
+                                {(notice.reporter || notice.assignee)!.full_name}
+                              </Link>
+                            ) : (
+                              <span className="text-secondary">Team</span>
+                            )
                           )}
                           {notice.comment_count > 0 && (
                             <span className="inline-flex items-center gap-0.5 font-mono">
@@ -2295,13 +2410,26 @@ export function ScheduleNoticeboardPage() {
                           </td>
                         )}
                         {noticeSettings.showAuthor && (
-                          <td className="py-1.5 px-3 text-secondary text-[11px]">
-                            {n.reporter?.full_name || n.assignee?.full_name || '—'}
+                          <td className="py-1.5 px-3 text-secondary text-[11px]" onClick={(e) => e.stopPropagation()}>
+                            {(n.reporter || n.assignee) ? (
+                              <Link
+                                to={`/profile/${encodeURIComponent((n.reporter || n.assignee)!.username)}`}
+                                className="hover:text-primary hover:underline"
+                              >
+                                {(n.reporter || n.assignee)!.full_name}
+                              </Link>
+                            ) : (
+                              '—'
+                            )}
                           </td>
                         )}
                         {noticeSettings.showMentions && (
-                          <td className="py-1.5 px-3 font-mono text-[10px] text-[var(--accent)]">
-                            {(n.mentions || []).join(', ') || '—'}
+                          <td className="py-1.5 px-3 font-mono text-[10px] text-[var(--accent)]" onClick={(e) => e.stopPropagation()}>
+                            {(n.mentions || []).length > 0 ? (
+                              <MentionText text={(n.mentions || []).join(', ')} />
+                            ) : (
+                              '—'
+                            )}
                           </td>
                         )}
                         {noticeSettings.showDates && (
@@ -2450,12 +2578,17 @@ export function ScheduleNoticeboardPage() {
             required
           />
 
-          <Textarea
+          <MentionField
             label="Details / Notes"
+            inputId="create-task-desc"
             rows={3}
-            placeholder="Add context, links, or @mentions..."
+            placeholder="Add context, links, or type @ to mention project members..."
             value={newDesc}
-            onChange={(e) => setNewDesc(e.target.value)}
+            members={projMembers}
+            onChange={(nextVal, ids) => {
+              setNewDesc(nextVal);
+              setNewMentionedUserIds(ids);
+            }}
           />
 
           <div className="grid grid-cols-2 gap-3">
@@ -2653,15 +2786,40 @@ export function ScheduleNoticeboardPage() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
               <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                 <div className="text-[10px] text-muted uppercase">Posted By</div>
-                <div className="font-medium text-primary mt-0.5">
-                  {viewItem.reporter?.full_name || 'Member'}
-                </div>
+                {viewItem.reporter ? (
+                  <Link
+                    to={`/profile/${encodeURIComponent(viewItem.reporter.username)}`}
+                    className="font-medium text-primary mt-0.5 block hover:underline truncate"
+                  >
+                    {viewItem.reporter.full_name}
+                  </Link>
+                ) : (
+                  <div className="font-medium text-primary mt-0.5">Member</div>
+                )}
               </div>
               <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                 <div className="text-[10px] text-muted uppercase">Assignee</div>
-                <div className="font-medium text-primary mt-0.5">
-                  {viewItem.assignee?.full_name || 'Unassigned'}
-                </div>
+                {viewItem.assignee ? (
+                  <Link
+                    to={`/profile/${encodeURIComponent(viewItem.assignee.username)}`}
+                    className="flex items-center gap-2 mt-1 group"
+                  >
+                    <Avatar
+                      name={viewItem.assignee.full_name}
+                      avatarUrl={viewItem.assignee.avatar_url}
+                      size="xs"
+                      presence={getUserPresence(
+                        viewItem.assignee.id,
+                        viewItem.assignee.presence_status
+                      )}
+                    />
+                    <span className="font-medium text-primary group-hover:underline truncate">
+                      {viewItem.assignee.full_name}
+                    </span>
+                  </Link>
+                ) : (
+                  <div className="font-medium text-muted mt-0.5">Unassigned</div>
+                )}
               </div>
               <div className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                 <div className="text-[10px] text-muted uppercase">Date Range</div>
@@ -2677,7 +2835,7 @@ export function ScheduleNoticeboardPage() {
                 <div className="text-[10px] text-muted uppercase">Mentions</div>
                 <div className="font-medium text-[var(--accent)] mt-0.5 font-mono">
                   {(viewItem.mentions || []).length > 0
-                    ? viewItem.mentions!.join(', ')
+                    ? <MentionText text={viewItem.mentions!.join(', ')} />
                     : 'None'}
                 </div>
               </div>
@@ -2697,25 +2855,38 @@ export function ScheduleNoticeboardPage() {
                     className="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs"
                   >
                     <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-primary">
-                        {c.author?.full_name || 'Member'}
-                      </span>
+                      {c.author ? (
+                        <Link
+                          to={`/profile/${encodeURIComponent(c.author.username)}`}
+                          className="font-semibold text-primary hover:underline"
+                        >
+                          {c.author.full_name}
+                        </Link>
+                      ) : (
+                        <span className="font-semibold text-primary">Member</span>
+                      )}
                       <span className="text-[10px] text-muted">
                         {new Date(c.created_at).toLocaleString()}
                       </span>
                     </div>
-                    <p className="text-secondary whitespace-pre-wrap">{c.content}</p>
+                    <p className="text-secondary whitespace-pre-wrap">
+                      <MentionText text={c.content} />
+                    </p>
                   </div>
                 ))}
               </div>
               {canComment && (
-                <form onSubmit={handleAddComment} className="flex gap-2">
-                  <input
+                <form onSubmit={handleAddComment} className="flex gap-2 items-center">
+                  <MentionField
+                    as="input"
                     value={commentText}
-                    onChange={(e) => setCommentText(e.target.value)}
-                    placeholder="Write a comment... (tip: @username to mention)"
-                    aria-label="Item comment"
-                    className="flex-1 px-3 py-2 text-xs rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-primary"
+                    members={projMembers}
+                    onChange={(nextVal, ids) => {
+                      setCommentText(nextVal);
+                      setCommentMentionedUserIds(ids);
+                    }}
+                    placeholder="Write a comment... (type @ to mention a member)"
+                    ariaLabel="Item comment"
                   />
                   <Button type="submit" size="sm">
                     Post
@@ -2742,11 +2913,17 @@ export function ScheduleNoticeboardPage() {
               onChange={(e) => setDetailTitle(e.target.value)}
               required
             />
-            <Textarea
+            <MentionField
               label="Details"
+              inputId="edit-task-desc"
               rows={3}
               value={detailDesc}
-              onChange={(e) => setDetailDesc(e.target.value)}
+              members={projMembers}
+              placeholder="Update details or type @ to mention project members..."
+              onChange={(nextVal, ids) => {
+                setDetailDesc(nextVal);
+                setDetailMentionedUserIds(ids);
+              }}
             />
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

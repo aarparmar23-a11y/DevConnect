@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.deps import get_current_user, require_project_permission
 from app.db.session import get_db
 from app.models.notification import Notification
+from app.models.project import Project, ProjectMember
 from app.models.task import Task, TaskComment, TaskLabel
 from app.models.user import User
 from app.schemas.core import UserSummary
@@ -38,6 +39,25 @@ STATUS_LABELS = {
 }
 
 
+def _verify_project_assignee(db: Session, project_id: str, assignee_id: str) -> User:
+    user = (
+        db.query(User)
+        .join(ProjectMember, ProjectMember.user_id == User.id)
+        .filter(
+            ProjectMember.project_id == project_id,
+            User.id == assignee_id,
+            User.is_active.is_(True),
+        )
+        .first()
+    )
+    if not user:
+        raise HTTPException(
+            status_code=400,
+            detail="Assignee must be an active member of this project",
+        )
+    return user
+
+
 def _serialize_task(db: Session, t: Task) -> TaskOut:
     assignee = db.get(User, t.assignee_id) if t.assignee_id else None
     reporter = db.get(User, t.reporter_id) if t.reporter_id else None
@@ -57,6 +77,7 @@ def _serialize_task(db: Session, t: Task) -> TaskOut:
         reporter=UserSummary.model_validate(reporter) if reporter else None,
         due_date=t.due_date,
         labels=t.labels or [],
+        mentioned_user_ids=list(t.mentioned_user_ids or []),
         comment_count=comment_count,
         created_at=t.created_at,
         updated_at=t.updated_at,
@@ -125,6 +146,7 @@ def list_tasks(
             reporter=UserSummary.model_validate(t.reporter) if t.reporter else None,
             due_date=t.due_date,
             labels=t.labels or [],
+            mentioned_user_ids=list(t.mentioned_user_ids or []),
             comment_count=comment_counts.get(t.id, 0),
             created_at=t.created_at,
             updated_at=t.updated_at,
@@ -143,10 +165,23 @@ def create_task(
     proj, _, _, _, allowed = require_project_permission(
         db, project_id, current_user.id, "create_tasks"
     )
-    if payload.assignee_id and "assign_tasks" not in allowed:
-        raise HTTPException(
-            status_code=403, detail="Permission denied: 'assign_tasks' is required to assign tasks"
-        )
+    assignee_user: Optional[User] = None
+    if payload.assignee_id:
+        if "assign_tasks" not in allowed:
+            raise HTTPException(
+                status_code=403, detail="Permission denied: 'assign_tasks' is required to assign tasks"
+            )
+        assignee_user = _verify_project_assignee(db, project_id, payload.assignee_id)
+
+    mentioned_users = resolve_mentioned_project_users(
+        db,
+        project_id,
+        payload.description or "",
+        explicit_user_ids=payload.mentioned_user_ids,
+        exclude_user_id=None,
+    )
+    resolved_mention_ids = [u.id for u in mentioned_users]
+
     max_pos = db.query(Task).filter(Task.project_id == project_id, Task.status == payload.status).count()
 
     task = Task(
@@ -161,6 +196,7 @@ def create_task(
         reporter_id=current_user.id,
         due_date=payload.due_date,
         labels=payload.labels,
+        mentioned_user_ids=resolved_mention_ids,
     )
     db.add(task)
     db.flush()
@@ -175,8 +211,37 @@ def create_task(
         entity_type="task",
         entity_id=task.id,
     )
+    if assignee_user:
+        record_activity(
+            db,
+            workspace_id=proj.workspace_id,
+            project_id=project_id,
+            actor_id=current_user.id,
+            action_type="task.assigned",
+            summary=f"{current_user.full_name} assigned '{task.title}' to {assignee_user.full_name}",
+            entity_type="task",
+            entity_id=task.id,
+        )
+    notify_mention_users = [u for u in mentioned_users if u.id != current_user.id]
+    if notify_mention_users:
+        names = ", ".join(u.full_name for u in notify_mention_users)
+        record_activity(
+            db,
+            workspace_id=proj.workspace_id,
+            project_id=project_id,
+            actor_id=current_user.id,
+            action_type="task.mentioned",
+            summary=f"{current_user.full_name} mentioned {names} in '{task.title}'",
+            entity_type="task",
+            entity_id=task.id,
+        )
+
     notifs: list[Notification] = []
-    if task.assignee_id and task.assignee_id != current_user.id:
+    notified_users: set[str] = {current_user.id}
+    task_link = f"/app/projects/{project_id}/tasks?task={task.id}"
+
+    if task.assignee_id and task.assignee_id not in notified_users:
+        notified_users.add(task.assignee_id)
         notifs.append(
             create_notification(
                 db,
@@ -185,11 +250,28 @@ def create_task(
                 project_id=project_id,
                 actor_id=current_user.id,
                 type="task_assigned",
-                title="New task assigned to you",
-                body=f"{current_user.full_name} assigned '{task.title}' to you.",
-                link=f"/app/projects/{project_id}/tasks",
+                title=f"New task assigned: {task.title}",
+                body=f"{current_user.full_name} assigned '{task.title}' to you in {proj.name}.",
+                link=task_link,
             )
         )
+
+    for mu in notify_mention_users:
+        if mu.id not in notified_users:
+            notified_users.add(mu.id)
+            notifs.append(
+                create_notification(
+                    db,
+                    user_id=mu.id,
+                    workspace_id=proj.workspace_id,
+                    project_id=project_id,
+                    actor_id=current_user.id,
+                    type="mention",
+                    title=f"Mentioned in '{task.title}'",
+                    body=f"{current_user.full_name} mentioned you in '{task.title}' ({proj.name}).",
+                    link=task_link,
+                )
+            )
 
     db.commit()
     db.refresh(task)
@@ -210,7 +292,7 @@ def update_task(
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    _, _, _, _, allowed = require_project_permission(
+    proj, _, _, _, allowed = require_project_permission(
         db, task.project_id, current_user.id, "view_tasks"
     )
 
@@ -228,7 +310,7 @@ def update_task(
     if "labels" in data and data["labels"] != (task.labels or []):
         if "manage_labels" not in allowed and not can_edit_content:
             raise HTTPException(status_code=403, detail="Permission denied to update task labels")
-    for field in ("title", "description", "priority", "due_date"):
+    for field in ("title", "description", "priority", "due_date", "mentioned_user_ids"):
         if field in data and data[field] != getattr(task, field) and not can_edit_content:
             raise HTTPException(
                 status_code=403,
@@ -237,14 +319,108 @@ def update_task(
     if "position" in data and "change_task_status" not in allowed and not can_edit_content:
         raise HTTPException(status_code=403, detail="Permission denied to reorder task")
 
+    new_assignee_user: Optional[User] = None
+    if "assignee_id" in data and data["assignee_id"] and data["assignee_id"] != task.assignee_id:
+        new_assignee_user = _verify_project_assignee(db, task.project_id, data["assignee_id"])
+
     prev_status = task.status
     prev_assignee = task.assignee_id
+    prev_mentioned_ids = set(task.mentioned_user_ids or [])
+
+    newly_mentioned: list[User] = []
+    if "description" in data or "mentioned_user_ids" in data:
+        next_desc = data["description"] if "description" in data else (task.description or "")
+        explicit_ids = (
+            data.get("mentioned_user_ids")
+            if "mentioned_user_ids" in data
+            else (task.mentioned_user_ids or [])
+        )
+        mentioned_users = resolve_mentioned_project_users(
+            db,
+            task.project_id,
+            next_desc or "",
+            explicit_user_ids=explicit_ids,
+            exclude_user_id=None,
+        )
+        data["mentioned_user_ids"] = [u.id for u in mentioned_users]
+        newly_mentioned = [
+            u for u in mentioned_users if u.id not in prev_mentioned_ids and u.id != current_user.id
+        ]
 
     for k, v in data.items():
         setattr(task, k, v)
 
     notifs: list[Notification] = []
     notified_users: set[str] = {current_user.id}
+    task_link = f"/app/projects/{task.project_id}/tasks?task={task.id}"
+
+    if "assignee_id" in data and task.assignee_id != prev_assignee:
+        if new_assignee_user:
+            record_activity(
+                db,
+                workspace_id=task.workspace_id,
+                project_id=task.project_id,
+                actor_id=current_user.id,
+                action_type="task.assigned",
+                summary=f"{current_user.full_name} assigned '{task.title}' to {new_assignee_user.full_name}",
+                entity_type="task",
+                entity_id=task.id,
+            )
+            if task.assignee_id and task.assignee_id not in notified_users:
+                notified_users.add(task.assignee_id)
+                notifs.append(
+                    create_notification(
+                        db,
+                        user_id=task.assignee_id,
+                        workspace_id=task.workspace_id,
+                        project_id=task.project_id,
+                        actor_id=current_user.id,
+                        type="task_assigned",
+                        title=f"Task assigned: {task.title}",
+                        body=f"{current_user.full_name} assigned '{task.title}' to you in {proj.name}.",
+                        link=task_link,
+                    )
+                )
+        else:
+            record_activity(
+                db,
+                workspace_id=task.workspace_id,
+                project_id=task.project_id,
+                actor_id=current_user.id,
+                action_type="task.unassigned",
+                summary=f"{current_user.full_name} unassigned '{task.title}'",
+                entity_type="task",
+                entity_id=task.id,
+            )
+
+    if newly_mentioned:
+        names = ", ".join(u.full_name for u in newly_mentioned)
+        record_activity(
+            db,
+            workspace_id=task.workspace_id,
+            project_id=task.project_id,
+            actor_id=current_user.id,
+            action_type="task.mentioned",
+            summary=f"{current_user.full_name} mentioned {names} in '{task.title}'",
+            entity_type="task",
+            entity_id=task.id,
+        )
+        for mu in newly_mentioned:
+            if mu.id not in notified_users:
+                notified_users.add(mu.id)
+                notifs.append(
+                    create_notification(
+                        db,
+                        user_id=mu.id,
+                        workspace_id=task.workspace_id,
+                        project_id=task.project_id,
+                        actor_id=current_user.id,
+                        type="mention",
+                        title=f"Mentioned in '{task.title}'",
+                        body=f"{current_user.full_name} mentioned you in '{task.title}' ({proj.name}).",
+                        link=task_link,
+                    )
+                )
 
     if payload.status and payload.status != prev_status:
         record_activity(
@@ -270,24 +446,9 @@ def update_task(
                         type="task_status",
                         title=f"Task moved to {STATUS_LABELS.get(task.status, task.status)}",
                         body=f"{current_user.full_name} moved '{task.title}' to {STATUS_LABELS.get(task.status, task.status)}.",
-                        link=f"/app/projects/{task.project_id}/tasks",
+                        link=task_link,
                     )
                 )
-
-    if "assignee_id" in data and task.assignee_id and task.assignee_id != prev_assignee and task.assignee_id != current_user.id:
-        notifs.append(
-            create_notification(
-                db,
-                user_id=task.assignee_id,
-                workspace_id=task.workspace_id,
-                project_id=task.project_id,
-                actor_id=current_user.id,
-                type="task_assigned",
-                title="Task assigned to you",
-                body=f"{current_user.full_name} assigned '{task.title}' to you.",
-                link=f"/app/projects/{task.project_id}/tasks",
-            )
-        )
 
     db.commit()
     db.refresh(task)
@@ -350,6 +511,7 @@ def list_task_comments(
             author_id=c.author_id,
             author=UserSummary.model_validate(c.author) if c.author else None,
             content=c.content,
+            mentioned_user_ids=list(c.mentioned_user_ids or []),
             created_at=c.created_at,
         )
         for c in comments
@@ -366,21 +528,42 @@ def add_task_comment(
     task = db.get(Task, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    require_project_permission(db, task.project_id, current_user.id, "comment_on_tasks")
+    proj, _, _, _, _ = require_project_permission(
+        db, task.project_id, current_user.id, "comment_on_tasks"
+    )
 
+    mentioned_all = resolve_mentioned_project_users(
+        db,
+        task.project_id,
+        payload.content,
+        explicit_user_ids=payload.mentioned_user_ids,
+        exclude_user_id=None,
+    )
     comment = TaskComment(
         task_id=task_id,
         author_id=current_user.id,
         content=payload.content.strip(),
+        mentioned_user_ids=[u.id for u in mentioned_all],
     )
     db.add(comment)
     notifs: list[Notification] = []
     notified: set[str] = {current_user.id}
+    task_link = f"/app/projects/{task.project_id}/tasks?task={task.id}"
 
-    mentioned = resolve_mentioned_project_users(
-        db, task.project_id, comment.content, exclude_user_id=current_user.id
-    )
-    for mu in mentioned:
+    mentioned_targets = [u for u in mentioned_all if u.id != current_user.id]
+    if mentioned_targets:
+        record_activity(
+            db,
+            workspace_id=task.workspace_id,
+            project_id=task.project_id,
+            actor_id=current_user.id,
+            action_type="task.mentioned",
+            summary=f"{current_user.full_name} mentioned {', '.join(u.full_name for u in mentioned_targets)} in a comment on '{task.title}'",
+            entity_type="task",
+            entity_id=task.id,
+        )
+
+    for mu in mentioned_targets:
         if mu.id not in notified:
             notified.add(mu.id)
             notifs.append(
@@ -392,8 +575,8 @@ def add_task_comment(
                     actor_id=current_user.id,
                     type="mention",
                     title=f"Mentioned in '{task.title}'",
-                    body=f"{current_user.full_name} mentioned you: {comment.content[:120]}",
-                    link=f"/app/projects/{task.project_id}/tasks",
+                    body=f"{current_user.full_name} mentioned you in '{task.title}' ({proj.name}): {comment.content[:120]}",
+                    link=task_link,
                 )
             )
 
@@ -410,7 +593,7 @@ def add_task_comment(
                     type="task_comment",
                     title=f"Comment on '{task.title}'",
                     body=f"{current_user.full_name}: {comment.content[:120]}",
-                    link=f"/app/projects/{task.project_id}/tasks",
+                    link=task_link,
                 )
             )
     db.commit()
@@ -428,6 +611,7 @@ def add_task_comment(
         author_id=comment.author_id,
         author=UserSummary.model_validate(current_user),
         content=comment.content,
+        mentioned_user_ids=list(comment.mentioned_user_ids or []),
         created_at=comment.created_at,
     )
 

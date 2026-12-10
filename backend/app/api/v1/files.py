@@ -14,6 +14,7 @@ from app.core.deps import (
     require_project_permission,
 )
 from app.db.session import get_db
+from app.models.chat import Channel, DirectMessageThread, Message, MessageAttachment
 from app.models.file import FileActivity, FileItem, FilePermission, Folder
 from app.models.notification import Notification
 from app.models.project import ProjectMember
@@ -387,9 +388,72 @@ def get_file_metadata(
     item = db.get(FileItem, file_id)
     if not item:
         raise HTTPException(status_code=404, detail="File not found")
-    if not _can_access_file(db, item, current_user.id, "view" if inline else "download"):
+    if not _can_access_file(db, item, current_user.id, "view"):
         raise HTTPException(status_code=403, detail="You do not have permission to access this file")
     return _serialize_file(db, item)
+
+
+def _can_access_message_attachment(db: Session, att: MessageAttachment, user_id: str, inline: bool) -> bool:
+    msg = db.get(Message, att.message_id)
+    if not msg:
+        return False
+    if msg.dm_thread_id:
+        thread = db.get(DirectMessageThread, msg.dm_thread_id)
+        return bool(thread and user_id in (thread.user_a_id, thread.user_b_id))
+    if msg.channel_id:
+        ch = db.get(Channel, msg.channel_id)
+        if not ch:
+            return False
+        if ch.project_id:
+            try:
+                _, _, _, _, allowed = get_effective_project_context(db, ch.project_id, user_id)
+            except HTTPException:
+                return False
+            if "view_project" not in allowed:
+                return False
+            if att.file_id:
+                file_item = db.get(FileItem, att.file_id)
+                if file_item:
+                    return _can_access_file(db, file_item, user_id, "view" if inline else "download")
+            return True
+        try:
+            get_workspace_membership(db, ch.workspace_id, user_id)
+            return True
+        except HTTPException:
+            return False
+    return False
+
+
+@router.get("/attachments/{attachment_id}/download")
+def download_message_attachment(
+    attachment_id: str,
+    inline: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    att = db.get(MessageAttachment, attachment_id)
+    if not att:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    if not _can_access_message_attachment(db, att, current_user.id, inline):
+        raise HTTPException(status_code=403, detail="You do not have permission to access this attachment")
+
+    storage = get_storage_backend()
+    try:
+        content = storage.read(att.storage_key)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Attachment binary missing from storage")
+
+    disposition = "inline" if inline else "attachment"
+    safe_name = Path(att.filename or "attachment").name.replace('"', "")
+    return Response(
+        content=content,
+        media_type=att.content_type or "application/octet-stream",
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{safe_name}"',
+            "Cache-Control": "private, max-age=3600",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.get("/files/{file_id}/download")

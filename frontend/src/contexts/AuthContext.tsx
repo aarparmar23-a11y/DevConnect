@@ -43,9 +43,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     try {
-      const me = await apiFetch<UserProfile>('/auth/me');
+      const prevCached = getCachedUserProfile<UserProfile>();
+      const me = await apiFetch<UserProfile>('/auth/me', { fresh: true });
       setCachedUserProfile(me);
       setUser(me);
+      const identityChanged =
+        prevCached &&
+        (prevCached.full_name !== me.full_name ||
+          prevCached.username !== me.username ||
+          prevCached.avatar_url !== me.avatar_url ||
+          prevCached.presence_status !== me.presence_status);
+      if (identityChanged) {
+        window.dispatchEvent(new Event('devspace:profile-updated'));
+      }
     } catch {
       clearStoredTokens();
       setUser(null);

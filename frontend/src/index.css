@@ -451,6 +451,88 @@ progress.auth-spinner:indeterminate {
   }
 }
 
+/* Account dropdown & profile tabs motion (safe across all browsers) */
+.outpost-dropdown-panel {
+  transform-origin: top right;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate3d(0, -6px, 0) scale(0.98);
+}
+
+.outpost-dropdown-panel[data-open="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .outpost-dropdown-panel {
+    transition:
+      opacity 130ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 130ms cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 130ms linear;
+  }
+  .outpost-dropdown-panel[data-open="true"] {
+    transition:
+      opacity 110ms cubic-bezier(0.22, 1, 0.36, 1),
+      transform 110ms cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0ms linear;
+  }
+}
+
+/* Accessible profile tab bar with non-color underline indicator */
+.outpost-tablist {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.outpost-tablist::-webkit-scrollbar {
+  display: none;
+}
+
+.outpost-tab {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.65rem 0.625rem;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 140ms ease;
+}
+
+@media (min-width: 640px) {
+  .outpost-tab {
+    gap: 0.5rem;
+    padding: 0.75rem 0.875rem;
+    font-size: 13px;
+  }
+}
+
+.outpost-tab:hover {
+  color: var(--text-primary);
+}
+
+.outpost-tab[aria-selected="true"] {
+  color: var(--text-primary);
+}
+
+.outpost-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0.5rem 0;
+  border-block-end: 2px solid var(--accent);
+}
+
 @keyframes auth-fade-up {
   from {
     opacity: 0;

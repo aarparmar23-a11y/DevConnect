@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Monitor, Moon, Sparkles, Sun, Trash2, UserPlus } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -142,7 +143,7 @@ export function SettingsPage() {
         `/workspaces/${activeWorkspace.id}/invitations`,
         {
           method: 'POST',
-          body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+          body: JSON.stringify({ identifier: inviteEmail.trim(), role: inviteRole }),
         }
       );
       setInvites((prev) => [inv, ...prev]);
@@ -198,7 +199,15 @@ export function SettingsPage() {
 
       {/* Profile */}
       <section className="surface-card rounded-xl p-5 space-y-4">
-        <h2 className="kicker">User Profile</h2>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="kicker">User Profile</h2>
+          <Link
+            to="/profile"
+            className="text-xs font-medium text-secondary hover:text-primary transition-colors"
+          >
+            View My Profile →
+          </Link>
+        </div>
         <form onSubmit={handleSaveProfile} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <Input
@@ -283,13 +292,21 @@ export function SettingsPage() {
                   key={m.id}
                   className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <Link
+                    to={`/profile/${encodeURIComponent(m.user.username)}`}
+                    className="flex items-center gap-2.5 group min-w-0"
+                  >
                     <Avatar name={m.user.full_name} avatarUrl={m.user.avatar_url} size="sm" />
-                    <div>
-                      <div className="text-xs font-semibold text-primary">{m.user.full_name}</div>
-                      <div className="text-[11px] text-muted">{m.user.email}</div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-primary group-hover:underline truncate">
+                        {m.user.full_name}
+                        <span className="ml-1.5 font-mono font-normal text-[11px] text-muted">
+                          @{m.user.username}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-muted truncate">{m.user.email}</div>
                     </div>
-                  </div>
+                  </Link>
                   <div className="flex items-center gap-2">
                     {isWsAdmin && m.role !== 'owner' ? (
                       <>
@@ -330,9 +347,13 @@ export function SettingsPage() {
               <form onSubmit={handleInvite} className="flex flex-col sm:flex-row gap-2">
                 <div className="flex-1">
                   <Input
-                    type="email"
-                    placeholder="teammate@company.dev"
-                    aria-label="Teammate email"
+                    type="text"
+                    placeholder="@username or teammate@company.dev"
+                    aria-label="Teammate username or email"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
                     value={inviteEmail}
                     onChange={(e) => setInviteEmail(e.target.value)}
                     required

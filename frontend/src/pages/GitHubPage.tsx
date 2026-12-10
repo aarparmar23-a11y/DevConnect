@@ -37,7 +37,12 @@ export function GitHubPage() {
   const loadStatusAndRepos = async () => {
     setLoading(true);
     try {
-      const st = await apiFetch<GitHubStatus>('/github/status');
+      const [st, list] = await Promise.all([
+        apiFetch<GitHubStatus>('/github/status'),
+        projectId
+          ? apiFetch<LinkedRepo[]>(`/projects/${projectId}/github/repos`)
+          : Promise.resolve([] as LinkedRepo[]),
+      ]);
       setStatus(st);
       if (st.connected) {
         apiFetch<{ full_name: string; private: boolean }[]>('/github/my-repos')
@@ -45,7 +50,6 @@ export function GitHubPage() {
           .catch(() => {});
       }
       if (projectId) {
-        const list = await apiFetch<LinkedRepo[]>(`/projects/${projectId}/github/repos`);
         setLinkedRepos(list);
         if (list.length > 0 && !selectedRepoId) {
           setSelectedRepoId(list[0].id);

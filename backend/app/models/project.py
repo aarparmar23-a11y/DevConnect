@@ -29,7 +29,10 @@ class Project(Base, UUIDMixin, TimestampMixin):
 
 class ProjectMember(Base, UUIDMixin):
     __tablename__ = "project_members"
-    __table_args__ = (UniqueConstraint("project_id", "user_id", name="uq_project_member"),)
+    __table_args__ = (
+        UniqueConstraint("project_id", "user_id", name="uq_project_member"),
+        Index("ix_proj_members_user_proj", "user_id", "project_id"),
+    )
 
     project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -47,6 +50,7 @@ class ActivityLog(Base, UUIDMixin):
     __table_args__ = (
         Index("ix_activity_logs_ws_created", "workspace_id", "created_at"),
         Index("ix_activity_logs_proj_created", "project_id", "created_at"),
+        Index("ix_activity_logs_actor_ws_created", "actor_id", "workspace_id", "created_at"),
     )
 
     workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)

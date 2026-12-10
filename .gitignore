@@ -26,6 +26,8 @@ htmlcov/
 # Databases & Uploaded User Files
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
 *.sqlite
 *.sqlite3
 backend/storage_data/

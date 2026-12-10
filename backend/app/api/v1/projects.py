@@ -1,8 +1,8 @@
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, defer, joinedload
 
 from app.core.deps import (
     get_current_user,
@@ -40,14 +40,31 @@ from app.services.realtime import broadcast_project_event, push_notification_ws
 router = APIRouter(tags=["projects"])
 
 
-def _serialize_project(db: Session, p: Project, user_id: Optional[str] = None) -> ProjectOut:
-    member_count = db.query(ProjectMember).filter(ProjectMember.project_id == p.id).count()
-    task_count = db.query(Task).filter(Task.project_id == p.id).count()
-    channel_count = db.query(Channel).filter(Channel.project_id == p.id).count()
+def _serialize_project(
+    db: Session,
+    p: Project,
+    user_id: Optional[str] = None,
+    ctx: Optional[tuple[Optional[ProjectRole], set[str]]] = None,
+) -> ProjectOut:
+    counts = db.execute(
+        select(
+            select(func.count(ProjectMember.id)).where(ProjectMember.project_id == p.id).scalar_subquery(),
+            select(func.count(Task.id)).where(Task.project_id == p.id).scalar_subquery(),
+            select(func.count(Channel.id)).where(Channel.project_id == p.id).scalar_subquery(),
+        )
+    ).one()
+    member_count = counts[0] or 0
+    task_count = counts[1] or 0
+    channel_count = counts[2] or 0
     role_name: Optional[str] = None
     role_color: Optional[str] = None
     perms: List[str] = []
-    if user_id:
+    if ctx is not None:
+        role_obj, allowed = ctx
+        role_name = role_obj.name if role_obj else None
+        role_color = role_obj.color if role_obj else None
+        perms = sorted(allowed)
+    elif user_id:
         try:
             _, _, _, role, allowed = get_effective_project_context(db, p.id, user_id)
             role_name = role.name
@@ -79,17 +96,29 @@ def _serialize_project(db: Session, p: Project, user_id: Optional[str] = None) -
 @router.get("/workspaces/{workspace_id}/projects", response_model=List[ProjectOut])
 def list_projects(
     workspace_id: str,
+    include_readme: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    ws_member = get_workspace_membership(db, workspace_id, current_user.id)
-    workspace = db.get(Workspace, workspace_id)
-    projects = (
-        db.query(Project)
-        .filter(Project.workspace_id == workspace_id)
-        .order_by(Project.created_at.desc())
-        .all()
+    ws_member = (
+        db.query(WorkspaceMember)
+        .options(joinedload(WorkspaceMember.workspace))
+        .filter(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == current_user.id,
+        )
+        .first()
     )
+    if not ws_member:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have access to this workspace",
+        )
+    workspace = ws_member.workspace
+    proj_query = db.query(Project).filter(Project.workspace_id == workspace_id)
+    if not include_readme:
+        proj_query = proj_query.options(defer(Project.readme))
+    projects = proj_query.order_by(Project.created_at.desc()).all()
     if not projects:
         return []
 
@@ -142,7 +171,7 @@ def list_projects(
             name=p.name,
             key=p.key,
             description=p.description,
-            readme=p.readme,
+            readme=p.readme if include_readme else None,
             color=p.color,
             status=p.status,
             created_by_id=p.created_by_id,
@@ -237,8 +266,10 @@ def get_project(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    proj, _ = verify_project_access(db, project_id, current_user.id)
-    out = _serialize_project(db, proj, current_user.id)
+    proj, _, _, role, allowed = require_project_permission(
+        db, project_id, current_user.id, "view_project"
+    )
+    out = _serialize_project(db, proj, user_id=current_user.id, ctx=(role, allowed))
     if db.new or db.dirty:
         db.commit()
     return out
@@ -296,7 +327,7 @@ def list_project_members(
     current_user: User = Depends(get_current_user),
 ):
     proj, _, _, _, _ = require_project_permission(db, project_id, current_user.id, "view_project")
-    roles_by_slug = ensure_project_default_roles(db, project_id)
+    roles_by_slug: Optional[dict[str, ProjectRole]] = None
     members = (
         db.query(ProjectMember)
         .options(
@@ -309,7 +340,12 @@ def list_project_members(
     out = []
     for pm in members:
         if pm.user is not None:
-            role_obj = resolve_member_role(db, proj, pm, roles_by_slug=roles_by_slug)
+            if pm.role_id and pm.project_role and pm.project_role.project_id == proj.id:
+                role_obj = pm.project_role
+            else:
+                if roles_by_slug is None:
+                    roles_by_slug = ensure_project_default_roles(db, project_id)
+                role_obj = resolve_member_role(db, proj, pm, roles_by_slug=roles_by_slug)
             out.append(
                 ProjectMemberOut(
                     id=pm.id,
@@ -460,7 +496,7 @@ def remove_project_member(
 @router.get("/projects/{project_id}/activity", response_model=List[ActivityLogOut])
 def project_activity(
     project_id: str,
-    limit: int = Query(default=50, ge=1, le=100),
+    limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),

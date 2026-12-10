@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.core import UserSummary
+from app.schemas.core import UserSearchResultOut, UserSummary
 
 
 # --- Chat ---
@@ -27,14 +27,14 @@ class ChannelOut(BaseModel):
 
 
 class DMThreadCreateIn(BaseModel):
-    workspace_id: str
+    workspace_id: Optional[str] = None
     recipient_id: str
 
 
 class DMThreadOut(BaseModel):
     id: str
-    workspace_id: str
-    other_user: UserSummary
+    workspace_id: Optional[str] = None
+    other_user: UserSearchResultOut
     created_at: datetime
     unread_count: int = 0
     last_message_preview: Optional[str] = None
@@ -64,7 +64,7 @@ class ReplyPreviewOut(BaseModel):
 
 class MessageOut(BaseModel):
     id: str
-    workspace_id: str
+    workspace_id: Optional[str] = None
     channel_id: Optional[str] = None
     dm_thread_id: Optional[str] = None
     sender_id: str
@@ -177,6 +177,7 @@ class TaskCreateIn(BaseModel):
     assignee_id: Optional[str] = None
     due_date: Optional[datetime] = None
     labels: List[str] = []
+    mentioned_user_ids: List[str] = []
 
 
 class TaskUpdateIn(BaseModel):
@@ -188,10 +189,12 @@ class TaskUpdateIn(BaseModel):
     assignee_id: Optional[str] = None
     due_date: Optional[datetime] = None
     labels: Optional[List[str]] = None
+    mentioned_user_ids: Optional[List[str]] = None
 
 
 class TaskCommentCreateIn(BaseModel):
     content: str = Field(min_length=1, max_length=2000)
+    mentioned_user_ids: List[str] = []
 
 
 class TaskCommentOut(BaseModel):
@@ -202,6 +205,7 @@ class TaskCommentOut(BaseModel):
     author_id: Optional[str] = None
     author: Optional[UserSummary] = None
     content: str
+    mentioned_user_ids: List[str] = []
     created_at: datetime
 
 
@@ -222,6 +226,7 @@ class TaskOut(BaseModel):
     reporter: Optional[UserSummary] = None
     due_date: Optional[datetime] = None
     labels: List[str] = []
+    mentioned_user_ids: List[str] = []
     comment_count: int = 0
     created_at: datetime
     updated_at: datetime

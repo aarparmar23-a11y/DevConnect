@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   AlertCircle,
   BarChart2,
@@ -34,7 +34,13 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { apiFetch, apiFetchWithMeta, getFileDownloadUrl } from '../api/client';
+import {
+  apiFetch,
+  apiFetchWithMeta,
+  getAttachmentDownloadUrl,
+  getFileDownloadUrl,
+  uploadWithProgress,
+} from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
 import { useWS } from '../contexts/WebSocketContext';
@@ -46,6 +52,7 @@ import {
   Message,
   Project,
   ProjectMember,
+  UserSearchResult,
 } from '../types';
 import {
   Avatar,
@@ -57,6 +64,7 @@ import {
   Textarea,
 } from '../components/ui/Primitives';
 import { BrandLogo } from '../components/ui/BrandLogo';
+import { MentionText } from '../components/ui/MentionText';
 import { resolveProjectPermissions } from '../utils/permissions';
 
 type BubbleThemeKey = 'smile' | 'fire' | 'love' | 'cool' | null;
@@ -82,6 +90,15 @@ type ExtendedMessage = Message & {
   };
   _rich?: RichMessagePayload;
 };
+
+interface PendingUploadItem {
+  id: string;
+  file: File;
+  kind: 'image' | 'file';
+  previewUrl?: string;
+  name: string;
+  sizeBytes: number;
+}
 
 interface LocalTeamRoom {
   id: string;
@@ -172,6 +189,11 @@ export function ChatPage() {
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [pendingAttachments, setPendingAttachments] = useState<FileItem[]>([]);
+  const [pendingUploads, setPendingUploads] = useState<PendingUploadItem[]>([]);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const pendingUploadsRef = useRef<PendingUploadItem[]>([]);
   const [typingUsers, setTypingUsers] = useState<Record<string, string>>({});
 
   // Voice recording
@@ -213,6 +235,9 @@ export function ChatPage() {
   const [removeMembersOpen, setRemoveMembersOpen] = useState(false);
   const [pinMsgModalOpen, setPinMsgModalOpen] = useState(false);
   const [contactsModalOpen, setContactsModalOpen] = useState(false);
+  const [globalUserQuery, setGlobalUserQuery] = useState('');
+  const [globalUserResults, setGlobalUserResults] = useState<UserSearchResult[]>([]);
+  const [searchingGlobalUsers, setSearchingGlobalUsers] = useState(false);
 
   const [codeModalOpen, setCodeModalOpen] = useState(false);
   const [codeFile, setCodeFile] = useState('');
@@ -249,25 +274,41 @@ export function ChatPage() {
     !projectId || activeMode === 'dm' || perms.has('edit_own_messages');
   const canDeleteAnyMessage = projectId ? perms.has('delete_messages') : false;
 
-  // Directory of server members (prefers project members when inside a project, else workspace members)
+  // Directory of server members + active DM partners (so global DMs appear in Contacts)
   const directoryMembers = useMemo(() => {
-    if (projectId && projMembers.length > 0) {
-      return projMembers.map((pm) => ({
-        id: pm.user_id,
-        name: pm.user.full_name,
-        username: pm.user.username,
-        avatar_url: pm.user.avatar_url,
-        presence_status: pm.user.presence_status,
+    const base =
+      projectId && projMembers.length > 0
+        ? projMembers.map((pm) => ({
+            id: pm.user_id,
+            name: pm.user.full_name,
+            username: pm.user.username,
+            avatar_url: pm.user.avatar_url,
+            presence_status: pm.user.presence_status,
+          }))
+        : members.map((m) => ({
+            id: m.user_id,
+            name: m.user.full_name,
+            username: m.user.username,
+            avatar_url: m.user.avatar_url,
+            presence_status: m.user.presence_status,
+          }));
+    const seen = new Set(base.map((b) => b.id));
+    const extras = dms
+      .map((d) => d.other_user)
+      .filter((u) => {
+        if (!u || seen.has(u.id)) return false;
+        seen.add(u.id);
+        return true;
+      })
+      .map((u) => ({
+        id: u.id,
+        name: u.full_name,
+        username: u.username,
+        avatar_url: u.avatar_url,
+        presence_status: u.presence_status,
       }));
-    }
-    return members.map((m) => ({
-      id: m.user_id,
-      name: m.user.full_name,
-      username: m.user.username,
-      avatar_url: m.user.avatar_url,
-      presence_status: m.user.presence_status,
-    }));
-  }, [projectId, projMembers, members]);
+    return [...base, ...extras];
+  }, [projectId, projMembers, members, dms]);
 
   // Cleanup camera & recording streams on unmount
   useEffect(() => {
@@ -335,37 +376,50 @@ export function ChatPage() {
     };
   };
 
-  // Load project, channels, and DMs from backend
+  // Load project, channels, and DMs from backend without aborting project requests when workspace metadata updates
+  const targetWorkspaceId =
+    activeWorkspace?.id ||
+    (() => {
+      try {
+        return localStorage.getItem('devspace_active_workspace_id');
+      } catch {
+        return null;
+      }
+    })();
+
   useEffect(() => {
-    if (!activeWorkspace) return;
     const controller = new AbortController();
     let cancelled = false;
 
+    if (!projectId) {
+      setProject(null);
+      setProjMembers([]);
+      setChannels([]);
+      if (threadId) {
+        setActiveMode('dm');
+        setActiveId(threadId);
+      }
+      return () => {
+        cancelled = true;
+        controller.abort();
+      };
+    }
+
     setActiveId(null);
     Promise.all([
-      projectId
-        ? apiFetch<Project>(`/projects/${projectId}`, { signal: controller.signal })
-        : Promise.resolve(null),
-      projectId
-        ? apiFetch<ProjectMember[]>(`/projects/${projectId}/members`, {
-            signal: controller.signal,
-          }).catch(() => [] as ProjectMember[])
-        : Promise.resolve([] as ProjectMember[]),
-      projectId
-        ? apiFetch<Channel[]>(`/projects/${projectId}/channels`, {
-            signal: controller.signal,
-          })
-        : Promise.resolve([] as Channel[]),
-      apiFetch<DMThread[]>(`/workspaces/${activeWorkspace.id}/dms`, {
+      apiFetch<Project>(`/projects/${projectId}`, { signal: controller.signal }),
+      apiFetch<ProjectMember[]>(`/projects/${projectId}/members`, {
+        signal: controller.signal,
+      }).catch(() => [] as ProjectMember[]),
+      apiFetch<Channel[]>(`/projects/${projectId}/channels`, {
         signal: controller.signal,
       }),
     ])
-      .then(([proj, pMembers, chs, dmList]) => {
+      .then(([proj, pMembers, chs]) => {
         if (cancelled) return;
         setProject(proj);
         if (Array.isArray(pMembers)) setProjMembers(pMembers);
         setChannels(chs);
-        setDms(dmList);
 
         if (threadId) {
           setActiveMode('dm');
@@ -373,9 +427,6 @@ export function ChatPage() {
         } else if (chs.length > 0) {
           setActiveMode('channel');
           setActiveId(chs[0].id);
-        } else if (dmList.length > 0) {
-          setActiveMode('dm');
-          setActiveId(dmList[0].id);
         }
       })
       .catch((err: any) => {
@@ -388,7 +439,29 @@ export function ChatPage() {
       cancelled = true;
       controller.abort();
     };
-  }, [projectId, threadId, activeWorkspace?.id]);
+  }, [projectId, threadId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const dmEndpoint = targetWorkspaceId ? `/workspaces/${targetWorkspaceId}/dms` : '/dms';
+    apiFetch<DMThread[]>(dmEndpoint, { signal: controller.signal })
+      .then((dmList) => {
+        if (cancelled) return;
+        setDms(dmList);
+        if (!projectId && !threadId && dmList.length > 0) {
+          setActiveMode('dm');
+          setActiveId(dmList[0].id);
+        } else if (projectId && !threadId && dmList.length > 0) {
+          setActiveId((prev) => prev || dmList[0].id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [targetWorkspaceId, projectId, threadId]);
 
   // Determine active channel / DM / team metadata
   const activeLocalTeam = useMemo(
@@ -518,8 +591,8 @@ export function ChatPage() {
           ev.type === 'member:added' ||
           ev.type === 'member:removed')
       ) {
-        apiFetch<Project>(`/projects/${projectId}`).then(setProject).catch(() => {});
-        apiFetch<ProjectMember[]>(`/projects/${projectId}/members`)
+        apiFetch<Project>(`/projects/${projectId}`, { fresh: true }).then(setProject).catch(() => {});
+        apiFetch<ProjectMember[]>(`/projects/${projectId}/members`, { fresh: true })
           .then(setProjMembers)
           .catch(() => {});
       }
@@ -530,9 +603,71 @@ export function ChatPage() {
     };
   }, [projectId, joinRoom, leaveRoom, subscribe]);
 
+  // Global user search inside Contacts / Find People modal
+  useEffect(() => {
+    if (!contactsModalOpen) {
+      setGlobalUserQuery('');
+      setGlobalUserResults([]);
+      setSearchingGlobalUsers(false);
+      return;
+    }
+    const q = globalUserQuery.trim();
+    if (!q) {
+      setGlobalUserResults([]);
+      setSearchingGlobalUsers(false);
+      return;
+    }
+    setSearchingGlobalUsers(true);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      apiFetch<UserSearchResult[]>(`/users/search?q=${encodeURIComponent(q)}`)
+        .then((res) => {
+          if (!cancelled) setGlobalUserResults(res);
+        })
+        .catch(() => {
+          if (!cancelled) setGlobalUserResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingGlobalUsers(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [contactsModalOpen, globalUserQuery]);
+
+  const hasMoreRef = useRef(hasMore);
+  hasMoreRef.current = hasMore;
+
   // Real-time message & typing events
   useEffect(() => {
     const unsub = subscribe((ev) => {
+      if (ev.type === 'notification:new' && ev.notification?.type === 'message') {
+        const link = ev.notification.link || '';
+        const dmMatch = link.match(/\/app\/dm\/([^/?#]+)/);
+        const targetThreadId = dmMatch?.[1];
+        if (targetThreadId) {
+          let found = false;
+          setDms((prev) =>
+            prev.map((d) => {
+              if (d.id !== targetThreadId) return d;
+              found = true;
+              const isActiveDm = activeRoomKey === `dm:${targetThreadId}`;
+              return {
+                ...d,
+                unread_count: isActiveDm ? 0 : (d.unread_count || 0) + 1,
+                last_message_preview: ev.notification?.body || d.last_message_preview,
+              };
+            })
+          );
+          if (!found) {
+            apiFetch<DMThread[]>('/dms', { fresh: true }).then(setDms).catch(() => {});
+          }
+        } else {
+          apiFetch<DMThread[]>('/dms', { fresh: true }).then(setDms).catch(() => {});
+        }
+      }
       if (ev.room !== activeRoomKey) return;
       if (ev.type === 'message:new' && ev.message) {
         setMessages((prev) => {
@@ -551,20 +686,20 @@ export function ChatPage() {
           } else {
             next = [...prev, ev.message];
           }
-          if (activeRoomKey) updateRoomCache(activeRoomKey, next, hasMore);
+          if (activeRoomKey) updateRoomCache(activeRoomKey, next, hasMoreRef.current);
           return next;
         });
         setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 30);
       } else if (ev.type === 'message:updated' && ev.message) {
         setMessages((prev) => {
           const next = prev.map((m) => (m.id === ev.message.id ? { ...m, ...ev.message } : m));
-          if (activeRoomKey) updateRoomCache(activeRoomKey, next, hasMore);
+          if (activeRoomKey) updateRoomCache(activeRoomKey, next, hasMoreRef.current);
           return next;
         });
       } else if (ev.type === 'message:deleted' && ev.message_id) {
         setMessages((prev) => {
           const next = prev.filter((m) => m.id !== ev.message_id);
-          if (activeRoomKey) updateRoomCache(activeRoomKey, next, hasMore);
+          if (activeRoomKey) updateRoomCache(activeRoomKey, next, hasMoreRef.current);
           return next;
         });
       } else if (ev.type === 'typing:start' && ev.user_id && ev.user_id !== user?.id) {
@@ -581,7 +716,7 @@ export function ChatPage() {
       }
     });
     return unsub;
-  }, [activeRoomKey, hasMore, subscribe, user?.id]);
+  }, [activeRoomKey, subscribe, user?.id]);
 
   // Close popovers on outside click
   useEffect(() => {
@@ -770,51 +905,146 @@ export function ChatPage() {
     await dispatchMessagePost(tempId, targetMode, targetId, payload, rich);
   };
 
+  const clearPendingUploads = useCallback(() => {
+    setPendingUploads((prev) => {
+      prev.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+      return [];
+    });
+  }, []);
+
+  useEffect(() => {
+    pendingUploadsRef.current = pendingUploads;
+  }, [pendingUploads]);
+
+  useEffect(() => {
+    return () => {
+      pendingUploadsRef.current.forEach((item) => {
+        if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+      });
+    };
+  }, []);
+
   const handlePostMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!user || (!draft.trim() && pendingAttachments.length === 0)) return;
-
-    const text = draft.trim() || `Shared ${pendingAttachments.length} attachment(s)`;
-    if (activeRoomKey) sendEvent({ type: 'typing:stop', room: activeRoomKey });
-
-    // Send privately to selected DM recipients if chosen from the tray (never posts in group)
-    if (selectedDmRecipientIds.length > 0 && activeWorkspace) {
-      const recipientNames: string[] = [];
-      for (const recipientId of selectedDmRecipientIds) {
-        if (recipientId === user.id) continue;
-        const contact = directoryMembers.find((m) => m.id === recipientId);
-        if (!contact) continue;
-        recipientNames.push(contact.name);
-        try {
-          const dmThread = await apiFetch<DMThread>('/dms', {
-            method: 'POST',
-            body: JSON.stringify({
-              workspace_id: activeWorkspace.id,
-              recipient_id: recipientId,
-            }),
-          });
-          setDms((prev) =>
-            prev.some((d) => d.id === dmThread.id) ? prev : [...prev, dmThread]
-          );
-          await sendRichOrTextMessage(text, undefined, {
-            mode: 'dm',
-            id: dmThread.id,
-            key: `dm:${dmThread.id}`,
-          });
-        } catch (err: any) {
-          pushToast(err.message || `Failed to DM ${contact.name}`, 'error');
-        }
-      }
-      setDraft('');
-      setSelectedDmRecipientIds([]);
-      setPendingAttachments([]);
-      if (recipientNames.length > 0) {
-        pushToast(`Sent privately to ${recipientNames.join(', ')}`, 'success');
-      }
+    if (
+      !user ||
+      submittingRef.current ||
+      (!draft.trim() && pendingAttachments.length === 0 && pendingUploads.length === 0)
+    ) {
       return;
     }
 
-    await sendRichOrTextMessage(text);
+    const text =
+      draft.trim() ||
+      (pendingUploads.length > 0
+        ? ''
+        : `Shared ${pendingAttachments.length} attachment(s)`);
+    if (activeRoomKey) sendEvent({ type: 'typing:stop', room: activeRoomKey });
+
+    submittingRef.current = true;
+    setIsSubmitting(true);
+
+    try {
+      const uploadFilesToRoom = async (
+        targetMode: 'channel' | 'dm',
+        targetId: string,
+        addToCurrentFeed: boolean
+      ) => {
+        const form = new FormData();
+        form.append('content', text);
+        if (addToCurrentFeed && replyTo?.id) {
+          form.append('reply_to_id', replyTo.id);
+        }
+        pendingUploads.forEach((item) => {
+          form.append('files', item.file, item.name);
+        });
+        setUploadProgress(0);
+        const endpoint =
+          targetMode === 'channel'
+            ? `/channels/${targetId}/messages/upload`
+            : `/dms/${targetId}/messages/upload`;
+        const created = await uploadWithProgress<Message>(endpoint, form, (pct) => {
+          setUploadProgress(pct);
+        });
+        const room = `${targetMode}:${targetId}`;
+        if (addToCurrentFeed) {
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === created.id)) return prev;
+            const next = [...prev, created];
+            updateRoomCache(room, next, hasMore);
+            return next;
+          });
+          setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 20);
+        }
+      };
+
+      // Send privately to selected DM recipients if chosen from the tray (never posts in group)
+      if (selectedDmRecipientIds.length > 0 && activeWorkspace) {
+        const recipientNames: string[] = [];
+        for (const recipientId of selectedDmRecipientIds) {
+          if (recipientId === user.id) continue;
+          const contact = directoryMembers.find((m) => m.id === recipientId);
+          if (!contact) continue;
+          recipientNames.push(contact.name);
+          try {
+            const dmThread = await apiFetch<DMThread>('/dms', {
+              method: 'POST',
+              body: JSON.stringify({
+                workspace_id: activeWorkspace.id,
+                recipient_id: recipientId,
+              }),
+            });
+            setDms((prev) =>
+              prev.some((d) => d.id === dmThread.id) ? prev : [...prev, dmThread]
+            );
+            if (pendingUploads.length > 0) {
+              await uploadFilesToRoom('dm', dmThread.id, false);
+            } else {
+              await sendRichOrTextMessage(text, undefined, {
+                mode: 'dm',
+                id: dmThread.id,
+                key: `dm:${dmThread.id}`,
+              });
+            }
+          } catch (err: any) {
+            pushToast(err.message || `Failed to DM ${contact.name}`, 'error');
+          }
+        }
+        setDraft('');
+        setSelectedDmRecipientIds([]);
+        setPendingAttachments([]);
+        clearPendingUploads();
+        if (recipientNames.length > 0) {
+          pushToast(`Sent privately to ${recipientNames.join(', ')}`, 'success');
+        }
+        return;
+      }
+
+      if (pendingUploads.length > 0) {
+        if (!backendTargetId) {
+          pushToast('Select or create a channel to post attachments', 'info');
+          return;
+        }
+        try {
+          await uploadFilesToRoom(backendTargetMode, backendTargetId, true);
+          setDraft('');
+          setReplyTo(null);
+          setPendingAttachments([]);
+          clearPendingUploads();
+        } catch (err: any) {
+          pushToast(err.message || 'Image/file upload failed', 'error');
+        }
+        return;
+      }
+
+      await sendRichOrTextMessage(text);
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+      setUploadProgress(null);
+    }
   };
 
   const handleRetrySend = (m: ExtendedMessage) => {
@@ -833,81 +1063,56 @@ export function ChatPage() {
     );
   };
 
-  const handleAttachFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
+  const stageSelectedFiles = (fileList: FileList | null, imagesOnly: boolean) => {
+    if (!fileList || fileList.length === 0) return;
+    const allowedImageExts = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp']);
+    const maxBytes = 25 * 1024 * 1024;
+    const added: PendingUploadItem[] = [];
 
-    if (projectId) {
-      const form = new FormData();
-      form.append('file', file);
-      form.append('visibility', 'project');
-      try {
-        const uploaded = await apiFetch<FileItem>(
-          `/projects/${projectId}/files/upload`,
-          {
-            method: 'POST',
-            body: form,
-          }
+    for (const file of Array.from(fileList)) {
+      const dotIdx = file.name.lastIndexOf('.');
+      const ext = dotIdx >= 0 ? file.name.slice(dotIdx).toLowerCase() : '';
+      const isImage = allowedImageExts.has(ext) || file.type.startsWith('image/');
+
+      if (imagesOnly && !allowedImageExts.has(ext)) {
+        pushToast(
+          `Unsupported image '${file.name}'. Allowed: JPG, JPEG, PNG, GIF, WebP.`,
+          'error'
         );
-        setPendingAttachments((prev) => [...prev, uploaded]);
-        pushToast(`Attached ${uploaded.name}`, 'success');
-        return;
-      } catch (err: any) {
-        pushToast(err.message || 'Attachment upload failed', 'error');
-        return;
+        continue;
       }
+      if (file.size <= 0) {
+        pushToast(`File '${file.name}' is empty.`, 'error');
+        continue;
+      }
+      if (file.size > maxBytes) {
+        pushToast(`File '${file.name}' exceeds the 25 MB limit.`, 'error');
+        continue;
+      }
+
+      added.push({
+        id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        file,
+        kind: isImage ? 'image' : 'file',
+        previewUrl: isImage ? URL.createObjectURL(file) : undefined,
+        name: file.name,
+        sizeBytes: file.size,
+      });
     }
 
-    const url = URL.createObjectURL(file);
-    const sizeKB = `${Math.max(1, Math.round(file.size / 1024))} KB`;
-    await sendRichOrTextMessage(`Shared file: ${file.name}`, {
-      kind: 'file',
-      fileName: file.name,
-      fileSize: sizeKB,
-      url,
-    });
+    if (added.length > 0) {
+      setPendingUploads((prev) => [...prev, ...added].slice(0, 10));
+    }
   };
 
-  const handleGalleryPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleAttachFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    stageSelectedFiles(e.target.files, false);
     e.target.value = '';
+  };
 
-    if (projectId) {
-      const form = new FormData();
-      form.append('file', file);
-      form.append('visibility', 'project');
-      try {
-        const uploaded = await apiFetch<FileItem>(
-          `/projects/${projectId}/files/upload`,
-          {
-            method: 'POST',
-            body: form,
-          }
-        );
-        await sendRichOrTextMessage(
-          file.name,
-          {
-            kind: 'image',
-            src: getFileDownloadUrl(uploaded.id, true),
-            caption: file.name,
-          },
-          undefined,
-          [uploaded.id]
-        );
-        return;
-      } catch {
-        // Fallback to local object URL preview
-      }
-    }
-
-    const src = URL.createObjectURL(file);
-    await sendRichOrTextMessage(file.name, {
-      kind: 'image',
-      src,
-      caption: file.name,
-    });
+  const handleGalleryPicked = (e: React.ChangeEvent<HTMLInputElement>) => {
+    stageSelectedFiles(e.target.files, true);
+    e.target.value = '';
   };
 
   const openCameraModal = async () => {
@@ -932,20 +1137,33 @@ export function ChatPage() {
     setCameraModalOpen(false);
   };
 
-  const snapCameraPhoto = async () => {
+  const snapCameraPhoto = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video || !canvas) return;
     canvas.width = video.videoWidth || 640;
     canvas.height = video.videoHeight || 480;
     canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/png');
-    closeCameraModal();
-    await sendRichOrTextMessage('Camera Photo', {
-      kind: 'image',
-      src: dataUrl,
-      caption: 'Camera Photo',
-    });
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        pushToast('Failed to capture camera image', 'error');
+        return;
+      }
+      const file = new File([blob], `camera-${Date.now()}.png`, { type: 'image/png' });
+      const previewUrl = URL.createObjectURL(file);
+      setPendingUploads((prev) => [
+        ...prev,
+        {
+          id: `pending-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          file,
+          kind: 'image',
+          previewUrl,
+          name: file.name,
+          sizeBytes: file.size,
+        },
+      ]);
+      closeCameraModal();
+    }, 'image/png');
   };
 
   // Voice Note Recording
@@ -1270,13 +1488,13 @@ export function ChatPage() {
   };
 
   const startDirectMessage = async (recipientId: string) => {
-    if (!activeWorkspace || recipientId === user?.id) return;
+    if (recipientId === user?.id) return;
     setSelectedDmRecipientIds([]);
     try {
       const thread = await apiFetch<DMThread>('/dms', {
         method: 'POST',
         body: JSON.stringify({
-          workspace_id: activeWorkspace.id,
+          workspace_id: activeWorkspace?.id ?? null,
           recipient_id: recipientId,
         }),
       });
@@ -1285,6 +1503,7 @@ export function ChatPage() {
       );
       setActiveMode('dm');
       setActiveId(thread.id);
+      setContactsModalOpen(false);
     } catch (err: any) {
       pushToast(err.message || 'Could not open direct message', 'error');
     }
@@ -1409,20 +1628,22 @@ export function ChatPage() {
       <input
         ref={fileInputRef}
         type="file"
+        multiple
         className="hidden"
         onChange={handleAttachFile}
       />
       <input
         ref={galleryInputRef}
         type="file"
-        accept="image/*"
+        multiple
+        accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"
         className="hidden"
         onChange={handleGalleryPicked}
       />
       <input
         ref={cameraFallbackInputRef}
         type="file"
-        accept="image/*"
+        accept="image/jpeg,image/png,image/gif,image/webp,.jpg,.jpeg,.png,.gif,.webp"
         capture="environment"
         className="hidden"
         onChange={handleGalleryPicked}
@@ -1637,9 +1858,20 @@ export function ChatPage() {
             <div>
               <div className="px-2 mb-1.5 flex items-center justify-between">
                 <span className="kicker">Contacts</span>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted tabular-nums">
-                  {filteredContacts.length}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setContactsModalOpen(true)}
+                    title="Find people on OUTPOST"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-secondary hover:text-primary hover:border-[var(--border-strong)] cursor-pointer"
+                  >
+                    <UserPlus className="w-3 h-3" />
+                    <span>Find</span>
+                  </button>
+                  <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted tabular-nums">
+                    {filteredContacts.length}
+                  </span>
+                </div>
               </div>
               <div className="space-y-0.5">
                 {filteredContacts.length === 0 ? (
@@ -1676,12 +1908,19 @@ export function ChatPage() {
                           className="flex-1 min-w-0 flex items-center justify-between gap-2 px-2 py-1.5 text-left cursor-pointer"
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
-                            <Avatar
-                              name={c.name}
-                              avatarUrl={c.avatar_url}
-                              size="xs"
-                              presence={st}
-                            />
+                            <Link
+                              to={`/profile/${encodeURIComponent(c.username)}`}
+                              onClick={(e) => e.stopPropagation()}
+                              title={`View ${c.name}'s profile`}
+                              className="shrink-0 hover:opacity-85 transition-opacity"
+                            >
+                              <Avatar
+                                name={c.name}
+                                avatarUrl={c.avatar_url}
+                                size="xs"
+                                presence={st}
+                              />
+                            </Link>
                             <div className="min-w-0">
                               <div
                                 className={`text-xs truncate ${
@@ -1868,6 +2107,21 @@ export function ChatPage() {
               )}
               <ChevronDown className="w-3.5 h-3.5 text-muted shrink-0" />
             </button>
+
+            {activeDm && (
+              <Link
+                to={`/profile/${encodeURIComponent(activeDm.other_user.username)}`}
+                title={`View ${activeDm.other_user.full_name}'s profile`}
+                className="hidden sm:inline-flex items-center gap-1.5 px-2 py-1 rounded-lg hover:bg-[var(--bg-hover)] text-xs text-secondary hover:text-primary transition-colors"
+              >
+                <Avatar
+                  name={activeDm.other_user.full_name}
+                  avatarUrl={activeDm.other_user.avatar_url}
+                  size="xs"
+                />
+                <span className="font-mono text-[11px]">@{activeDm.other_user.username}</span>
+              </Link>
+            )}
 
             {/* Room Options Menu */}
             {roomMenuOpen && (
@@ -2164,15 +2418,22 @@ export function ChatPage() {
                     isOwn ? 'flex-row-reverse' : ''
                   }`}
                 >
-                  {!isOwn && (
-                    <Avatar
-                      name={m.sender.full_name}
-                      avatarUrl={m.sender.avatar_url}
-                      size="xs"
-                      presence={getUserPresence(m.sender_id, m.sender.presence_status)}
-                    />
-                  )}
-                  <span className="font-medium text-secondary">{m.sender.full_name}</span>
+                  <Link
+                    to={`/profile/${encodeURIComponent(m.sender.username)}`}
+                    className={`inline-flex items-center gap-2 hover:underline ${
+                      isOwn ? 'flex-row-reverse' : ''
+                    }`}
+                  >
+                    {!isOwn && (
+                      <Avatar
+                        name={m.sender.full_name}
+                        avatarUrl={m.sender.avatar_url}
+                        size="xs"
+                        presence={getUserPresence(m.sender_id, m.sender.presence_status)}
+                      />
+                    )}
+                    <span className="font-medium text-secondary">{m.sender.full_name}</span>
+                  </Link>
                   <span className="font-mono text-[10px] tabular-nums">
                     {new Date(m.created_at).toLocaleTimeString([], {
                       hour: '2-digit',
@@ -2352,7 +2613,7 @@ export function ChatPage() {
                             {currentTheme.emoji}
                           </span>
                         )}
-                        {m.content}
+                        <MentionText text={m.content} />
                       </p>
                     )}
 
@@ -2526,24 +2787,53 @@ export function ChatPage() {
                   )}
                 </div>
 
-                {/* File Attachments */}
+                {/* Persistent Chat Attachments (Images rendered inline + Downloadable Files) */}
                 {m.attachments.length > 0 && !m._rich && (
-                  <div className="mt-1.5 flex flex-wrap gap-2">
-                    {m.attachments.map((att) => (
-                      <a
-                        key={att.id}
-                        href={att.file_id ? getFileDownloadUrl(att.file_id, false) : '#'}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-primary hover:border-[var(--border-strong)] transition-colors"
-                      >
-                        <Paperclip className="w-3.5 h-3.5 text-muted" />
-                        <span>{att.filename}</span>
-                        <span className="text-muted font-mono text-[10px]">
-                          ({Math.ceil(att.size_bytes / 1024)} KB)
-                        </span>
-                      </a>
-                    ))}
+                  <div className={`mt-2 flex flex-wrap gap-2 ${isOwn ? 'justify-end' : ''}`}>
+                    {m.attachments.map((att) => {
+                      const isImage = att.content_type?.startsWith('image/');
+                      const inlineUrl = getAttachmentDownloadUrl(att, true);
+                      const downloadUrl = getAttachmentDownloadUrl(att, false);
+                      if (isImage) {
+                        return (
+                          <a
+                            key={att.id}
+                            href={inlineUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="group/img block overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)] transition-colors"
+                          >
+                            <img
+                              src={inlineUrl}
+                              alt={att.filename}
+                              loading="lazy"
+                              className="max-w-[260px] max-h-56 w-auto h-auto object-cover block"
+                            />
+                            <div className="px-2.5 py-1 text-[11px] text-secondary flex items-center justify-between gap-2 border-t border-[var(--border-subtle)]">
+                              <span className="truncate max-w-[180px]">{att.filename}</span>
+                              <span className="font-mono text-[10px] text-muted shrink-0">
+                                {Math.ceil(att.size_bytes / 1024)} KB
+                              </span>
+                            </div>
+                          </a>
+                        );
+                      }
+                      return (
+                        <a
+                          key={att.id}
+                          href={downloadUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-primary hover:border-[var(--border-strong)] transition-colors"
+                        >
+                          <Paperclip className="w-3.5 h-3.5 text-muted" />
+                          <span>{att.filename}</span>
+                          <span className="text-muted font-mono text-[10px]">
+                            ({Math.ceil(att.size_bytes / 1024)} KB)
+                          </span>
+                        </a>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -2641,6 +2931,75 @@ export function ChatPage() {
             </div>
           )}
 
+          {pendingUploads.length > 0 && (
+            <div className="p-2 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2">
+              <div className="flex flex-wrap gap-2">
+                {pendingUploads.map((item) =>
+                  item.kind === 'image' && item.previewUrl ? (
+                    <div
+                      key={item.id}
+                      className="relative group rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[var(--bg-surface)] w-24 h-24 shrink-0"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={item.name}
+                        className="w-full h-full object-cover"
+                      />
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => {
+                          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+                          setPendingUploads((prev) => prev.filter((x) => x.id !== item.id));
+                        }}
+                        aria-label={`Remove ${item.name}`}
+                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/75 text-white flex items-center justify-center hover:bg-[var(--danger)] transition-colors cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                      <div className="absolute bottom-0 inset-x-0 bg-black/65 px-1.5 py-0.5 text-[10px] text-white truncate">
+                        {item.name}
+                      </div>
+                    </div>
+                  ) : (
+                    <Badge key={item.id} tone="accent">
+                      <Paperclip className="w-3 h-3" />
+                      <span className="truncate max-w-[160px]">{item.name}</span>
+                      <span className="text-[10px] font-mono opacity-75">
+                        ({Math.ceil(item.sizeBytes / 1024)} KB)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() =>
+                          setPendingUploads((prev) => prev.filter((x) => x.id !== item.id))
+                        }
+                        aria-label={`Remove ${item.name}`}
+                        className="ml-1 hover:text-[var(--danger)] cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </Badge>
+                  )
+                )}
+              </div>
+              {uploadProgress !== null && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-secondary">
+                    <span>Uploading attachment…</span>
+                    <span>{uploadProgress}%</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                    <div
+                      className="h-full bg-[var(--accent)] transition-all duration-150"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {pendingAttachments.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {pendingAttachments.map((att) => (
@@ -2723,11 +3082,16 @@ export function ChatPage() {
               type="submit"
               size="md"
               className="rounded-full px-5"
-              disabled={!activeId || !canSendMessages}
+              loading={isSubmitting}
+              disabled={!activeId || !canSendMessages || isSubmitting}
             >
               <Send className="w-3.5 h-3.5" />
               <span>
-                {selectedDmRecipientIds.length > 0
+                {isSubmitting
+                  ? uploadProgress !== null
+                    ? `${uploadProgress}%`
+                    : 'Sending…'
+                  : selectedDmRecipientIds.length > 0
                   ? `Send DM (${selectedDmRecipientIds.length})`
                   : 'Post'}
               </span>
@@ -2853,10 +3217,13 @@ export function ChatPage() {
                   key={m.id}
                   className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <Link
+                    to={`/profile/${encodeURIComponent(m.username)}`}
+                    className="flex items-center gap-2.5 min-w-0 flex-1 group"
+                  >
                     <Avatar name={m.name} avatarUrl={m.avatar_url} size="xs" />
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-primary truncate">
+                      <div className="text-xs font-medium text-primary group-hover:underline truncate">
                         {m.name}
                       </div>
                       <div className="flex items-center gap-1.5 text-[10px] text-muted truncate">
@@ -2864,7 +3231,7 @@ export function ChatPage() {
                         <span>{statusLabel}</span>
                       </div>
                     </div>
-                  </div>
+                  </Link>
                   {m.id !== user?.id && (
                     <button
                       type="button"
@@ -3083,44 +3450,122 @@ export function ChatPage() {
       <Modal
         open={contactsModalOpen}
         onClose={() => setContactsModalOpen(false)}
-        title="Contacts & Pin Settings"
+        title="Find People & Contacts"
       >
-        <div className="space-y-2 max-h-60 overflow-y-auto scroll-region">
-          {directoryMembers
-            .filter((c) => c.id !== user?.id)
-            .map((c) => {
-              const isPinned = Boolean(pinnedContactIds[c.id]);
-              const isPickedDm = selectedDmRecipientIds.includes(c.id);
-              return (
-                <div
-                  key={c.id}
-                  className="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
-                >
-                  <label className="flex items-center gap-2.5 cursor-pointer flex-1">
-                    <input
-                      type="checkbox"
-                      checked={isPickedDm}
-                      onChange={() =>
-                        toggleSelection(
-                          c.id,
-                          selectedDmRecipientIds,
-                          setSelectedDmRecipientIds
-                        )
-                      }
-                      className="accent-[var(--accent)]"
-                    />
-                    <span className="text-primary">{c.name}</span>
-                  </label>
-                  <Button
-                    size="sm"
-                    variant={isPinned ? 'primary' : 'secondary'}
-                    onClick={() => toggleContactPin(c.id)}
-                  >
-                    {isPinned ? 'Pinned' : 'Pin'}
-                  </Button>
-                </div>
-              );
-            })}
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <Input
+              label="Message Anyone on OUTPOST"
+              type="text"
+              placeholder="Search @username, full name, or exact email..."
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={globalUserQuery}
+              onChange={(e) => setGlobalUserQuery(e.target.value)}
+            />
+            {searchingGlobalUsers && (
+              <p className="text-[11px] text-muted px-1">Searching users...</p>
+            )}
+            {!searchingGlobalUsers && globalUserQuery.trim() && globalUserResults.length === 0 && (
+              <p className="text-[11px] text-muted px-1">
+                No registered user matched &ldquo;{globalUserQuery.trim()}&rdquo;.
+              </p>
+            )}
+            {globalUserResults.length > 0 && (
+              <div className="space-y-1.5 max-h-44 overflow-y-auto scroll-region border border-[var(--border-subtle)] rounded-xl p-1.5">
+                {globalUserResults.map((u) => {
+                  const st = getUserPresence(u.id, u.presence_status);
+                  return (
+                    <div
+                      key={u.id}
+                      className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[var(--bg-canvas)] hover:bg-[var(--bg-hover)] text-xs"
+                    >
+                      <Link
+                        to={`/profile/${encodeURIComponent(u.username)}`}
+                        onClick={() => setContactsModalOpen(false)}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 group"
+                      >
+                        <Avatar
+                          name={u.full_name}
+                          avatarUrl={u.avatar_url}
+                          size="xs"
+                          presence={st}
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium text-primary group-hover:underline truncate">
+                            {u.full_name}
+                          </div>
+                          <div className="text-[11px] text-muted truncate">
+                            @{u.username}
+                            {u.role_title ? ` · ${u.role_title}` : ''}
+                            {` · ${st}`}
+                          </div>
+                        </div>
+                      </Link>
+                      <Button size="sm" onClick={() => void startDirectMessage(u.id)}>
+                        Message
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-[var(--border-subtle)] pt-3 space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">
+              Contacts &amp; Pin Settings
+            </div>
+            <div className="space-y-2 max-h-48 overflow-y-auto scroll-region">
+              {directoryMembers
+                .filter((c) => c.id !== user?.id)
+                .map((c) => {
+                  const isPinned = Boolean(pinnedContactIds[c.id]);
+                  const isPickedDm = selectedDmRecipientIds.includes(c.id);
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs"
+                    >
+                      <label className="flex items-center gap-2.5 cursor-pointer flex-1 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isPickedDm}
+                          onChange={() =>
+                            toggleSelection(
+                              c.id,
+                              selectedDmRecipientIds,
+                              setSelectedDmRecipientIds
+                            )
+                          }
+                          className="accent-[var(--accent)]"
+                        />
+                        <span className="text-primary truncate">{c.name}</span>
+                        <span className="text-[11px] text-muted truncate">@{c.username}</span>
+                      </label>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => void startDirectMessage(c.id)}
+                        >
+                          DM
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={isPinned ? 'primary' : 'secondary'}
+                          onClick={() => toggleContactPin(c.id)}
+                        >
+                          {isPinned ? 'Pinned' : 'Pin'}
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
         </div>
       </Modal>
 

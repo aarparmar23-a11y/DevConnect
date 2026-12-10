@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -15,14 +15,17 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
   const { refreshWorkspaces, refreshInvites, refreshProjects, selectWorkspace } = useWorkspace();
   const { pushToast } = useToast();
   const navigate = useNavigate();
+  const location = useLocation();
   const [loading, setLoading] = useState(false);
   const [projectInvite, setProjectInvite] = useState<ProjectInvitation | null>(null);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
   useEffect(() => {
     if (mode === 'project' && user && token) {
+      setInviteError(null);
       apiFetch<ProjectInvitation>(`/project-invitations/${token}`)
         .then(setProjectInvite)
-        .catch(() => {});
+        .catch((err: any) => setInviteError(err.message || 'Unable to load invitation details'));
     }
   }, [mode, user?.id, token]);
 
@@ -36,6 +39,7 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
         });
         await refreshWorkspaces();
         await refreshProjects();
+        window.dispatchEvent(new Event('devspace:invitations-changed'));
         pushToast(
           `Joined ${projectInvite?.project_name || 'project'} as ${pm.role_name || pm.role}!`,
           'success'
@@ -47,6 +51,7 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
         });
         await refreshWorkspaces();
         await refreshInvites();
+        window.dispatchEvent(new Event('devspace:invitations-changed'));
         selectWorkspace(ws.id);
         pushToast(`Joined ${ws.name}!`, 'success');
         navigate('/app');
@@ -64,11 +69,13 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
     try {
       if (mode === 'project') {
         await apiFetch(`/project-invitations/${token}/decline`, { method: 'POST' });
+        window.dispatchEvent(new Event('devspace:invitations-changed'));
         pushToast('Project invitation declined', 'info');
         navigate('/app');
       } else {
         await apiFetch(`/workspaces/invitations/${token}/decline`, { method: 'POST' });
         await refreshInvites();
+        window.dispatchEvent(new Event('devspace:invitations-changed'));
         pushToast('Invitation declined', 'info');
         navigate('/app');
       }
@@ -104,23 +111,41 @@ export function InviteAcceptPage({ mode = 'workspace' }: { mode?: 'workspace' | 
           </p>
         </div>
 
-        {user ? (
-          <div className="flex gap-2.5 pt-2">
-            <Button variant="secondary" onClick={handleDecline} disabled={loading}>
-              <XCircle className="w-3.5 h-3.5" />
-              Decline
-            </Button>
-            <Button onClick={handleAccept} loading={loading}>
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Accept Invitation
+        {inviteError ? (
+          <div className="space-y-3 pt-1">
+            <p className="text-xs text-rose-400">{inviteError}</p>
+            <Button variant="secondary" onClick={() => navigate('/app')}>
+              Back to OUTPOST
             </Button>
           </div>
+        ) : user ? (
+          projectInvite && projectInvite.status !== 'pending' ? (
+            <div className="space-y-3 pt-1">
+              <Badge className="capitalize">{projectInvite.status}</Badge>
+              <div className="flex justify-center">
+                <Button variant="secondary" onClick={() => navigate('/app')}>
+                  Back to OUTPOST
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-2.5 pt-2 justify-center">
+              <Button variant="secondary" onClick={handleDecline} disabled={loading}>
+                <XCircle className="w-3.5 h-3.5" />
+                Decline
+              </Button>
+              <Button onClick={handleAccept} loading={loading}>
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Accept Invitation
+              </Button>
+            </div>
+          )
         ) : (
-          <div className="flex gap-2.5 pt-2">
-            <Link to="/login">
+          <div className="flex gap-2.5 pt-2 justify-center">
+            <Link to="/login" state={{ from: location }}>
               <Button>Sign In to Accept</Button>
             </Link>
-            <Link to="/register">
+            <Link to="/register" state={{ from: location }}>
               <Button variant="secondary">Register</Button>
             </Link>
           </div>

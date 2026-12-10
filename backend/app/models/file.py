@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDMixin, utcnow
@@ -9,6 +9,7 @@ from app.db.base import Base, TimestampMixin, UUIDMixin, utcnow
 
 class Folder(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "folders"
+    __table_args__ = (Index("ix_folders_proj_parent_name", "project_id", "parent_id", "name"),)
 
     workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
@@ -22,6 +23,7 @@ class Folder(Base, UUIDMixin, TimestampMixin):
 
 class FileItem(Base, UUIDMixin, TimestampMixin):
     __tablename__ = "file_items"
+    __table_args__ = (Index("ix_file_items_proj_folder_created", "project_id", "folder_id", "created_at"),)
 
     workspace_id: Mapped[str] = mapped_column(String(36), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False, index=True)
     project_id: Mapped[str] = mapped_column(String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)

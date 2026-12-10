@@ -20,7 +20,7 @@ import {
 import { apiFetch, getCachedApiData, getFileDownloadUrl } from '../api/client';
 import { useAuth } from '../contexts/AuthContext';
 import { useWorkspace } from '../contexts/WorkspaceContext';
-import { useWS } from '../contexts/WebSocketContext';
+import { useWSActions } from '../contexts/WebSocketContext';
 import { useToast } from '../contexts/ToastContext';
 import { FileActivity, FileItem, FolderItem, Project } from '../types';
 import { Badge, Button, EmptyState, Input, Modal, SkeletonList } from '../components/ui/Primitives';
@@ -36,7 +36,7 @@ export function FilesPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const { user } = useAuth();
   const { activeWorkspace, members } = useWorkspace();
-  const { joinRoom, leaveRoom, subscribe, connected } = useWS();
+  const { joinRoom, leaveRoom, subscribe, connected } = useWSActions();
   const { pushToast } = useToast();
 
   const [project, setProject] = useState<Project | null>(() =>
@@ -103,12 +103,12 @@ export function FilesPage() {
     }
     try {
       const [proj, fdList, fList, actList] = await Promise.all([
-        apiFetch<Project>(`/projects/${projectId}`),
+        apiFetch<Project>(`/projects/${projectId}`, { fresh: quiet }),
         trimmed
           ? Promise.resolve([] as FolderItem[])
-          : apiFetch<FolderItem[]>(`/projects/${projectId}/folders?${folderQuery}`),
-        apiFetch<FileItem[]>(`/projects/${projectId}/files?${fileQuery}`),
-        apiFetch<FileActivity[]>(`/projects/${projectId}/file-activity`),
+          : apiFetch<FolderItem[]>(`/projects/${projectId}/folders?${folderQuery}`, { fresh: quiet }),
+        apiFetch<FileItem[]>(`/projects/${projectId}/files?${fileQuery}`, { fresh: quiet }),
+        apiFetch<FileActivity[]>(`/projects/${projectId}/file-activity`, { fresh: quiet }),
       ]);
       setProject(proj);
       setFolders(trimmed ? [] : fdList);

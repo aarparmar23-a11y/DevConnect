@@ -1,11 +1,30 @@
 import React, { Suspense, lazy } from 'react';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
-import { WorkspaceProvider } from './contexts/WorkspaceContext';
-import { WebSocketProvider } from './contexts/WebSocketContext';
-import { AppShell } from './components/layout/AppShell';
+
+const AppShell = lazy(() =>
+  import('./components/layout/AppShell').then((m) => ({ default: m.AppShell }))
+);
+const AuthenticatedProviders = lazy(() =>
+  Promise.all([
+    import('./contexts/WorkspaceContext'),
+    import('./contexts/WebSocketContext'),
+  ]).then(([wsMod, socketMod]) => ({
+    default: function ProvidersLayout() {
+      return (
+        <wsMod.WorkspaceProvider>
+          <socketMod.WebSocketProvider>
+            <Suspense fallback={<RouteFallback />}>
+              <Outlet />
+            </Suspense>
+          </socketMod.WebSocketProvider>
+        </wsMod.WorkspaceProvider>
+      );
+    },
+  }))
+);
 
 const LandingPage = lazy(() => import('./pages/LandingPage').then((m) => ({ default: m.LandingPage })));
 const AuthPage = lazy(() => import('./pages/AuthPage').then((m) => ({ default: m.AuthPage })));
@@ -29,6 +48,9 @@ const SettingsPage = lazy(() =>
 );
 const InviteAcceptPage = lazy(() =>
   import('./pages/InviteAcceptPage').then((m) => ({ default: m.InviteAcceptPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
 );
 
 function RouteFallback() {
@@ -61,53 +83,67 @@ export function App() {
     <ThemeProvider>
       <ToastProvider>
         <AuthProvider>
-          <WorkspaceProvider>
-            <WebSocketProvider>
-              <BrowserRouter>
-                <Suspense fallback={<RouteFallback />}>
-                  <Routes>
-                    <Route path="/" element={<LandingPage />} />
-                    <Route path="/login" element={<AuthPage initialMode="login" />} />
-                    <Route path="/register" element={<AuthPage initialMode="register" />} />
-                    <Route path="/reset-password" element={<AuthPage initialMode="reset" />} />
-                    <Route path="/invite/:token" element={<InviteAcceptPage mode="workspace" />} />
-                    <Route path="/project-invite/:token" element={<InviteAcceptPage mode="project" />} />
-                    <Route
-                      path="/github/callback"
-                      element={
-                        <ProtectedRoute>
-                          <AppShell />
-                        </ProtectedRoute>
-                      }
-                    >
-                      <Route index element={<GitHubPage />} />
-                    </Route>
+          <BrowserRouter>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<LandingPage />} />
+                <Route path="/login" element={<AuthPage initialMode="login" />} />
+                <Route path="/register" element={<AuthPage initialMode="register" />} />
+                <Route path="/reset-password" element={<AuthPage initialMode="reset" />} />
 
-                    <Route
-                      path="/app"
-                      element={
-                        <ProtectedRoute>
-                          <AppShell />
-                        </ProtectedRoute>
-                      }
-                    >
-                      <Route index element={<WorkspaceDashboard />} />
-                      <Route path="notifications" element={<NotificationsPage />} />
-                      <Route path="settings" element={<SettingsPage />} />
-                      <Route path="dm/:threadId" element={<ChatPage />} />
-                      <Route path="projects/:projectId" element={<ProjectOverview />} />
-                      <Route path="projects/:projectId/chat" element={<ChatPage />} />
-                      <Route path="projects/:projectId/tasks" element={<NoticeBoardPage />} />
-                      <Route path="projects/:projectId/files" element={<FilesPage />} />
-                      <Route path="projects/:projectId/github" element={<GitHubPage />} />
-                    </Route>
+                <Route element={<AuthenticatedProviders />}>
+                  <Route path="/invite/:token" element={<InviteAcceptPage mode="workspace" />} />
+                  <Route path="/project-invite/:token" element={<InviteAcceptPage mode="project" />} />
+                  <Route
+                    path="/github/callback"
+                    element={
+                      <ProtectedRoute>
+                        <AppShell />
+                      </ProtectedRoute>
+                    }
+                  >
+                    <Route index element={<GitHubPage />} />
+                  </Route>
 
-                    <Route path="*" element={<Navigate to="/" replace />} />
-                  </Routes>
-                </Suspense>
-              </BrowserRouter>
-            </WebSocketProvider>
-          </WorkspaceProvider>
+                  <Route
+                    path="/profile"
+                    element={
+                      <ProtectedRoute>
+                        <AppShell />
+                      </ProtectedRoute>
+                    }
+                  >
+                    <Route index element={<ProfilePage />} />
+                    <Route path=":username" element={<ProfilePage />} />
+                  </Route>
+
+                  <Route
+                    path="/app"
+                    element={
+                      <ProtectedRoute>
+                        <AppShell />
+                      </ProtectedRoute>
+                    }
+                  >
+                    <Route index element={<WorkspaceDashboard />} />
+                    <Route path="profile" element={<ProfilePage />} />
+                    <Route path="profile/:username" element={<ProfilePage />} />
+                    <Route path="notifications" element={<NotificationsPage />} />
+                    <Route path="chat" element={<ChatPage />} />
+                    <Route path="settings" element={<SettingsPage />} />
+                    <Route path="dm/:threadId" element={<ChatPage />} />
+                    <Route path="projects/:projectId" element={<ProjectOverview />} />
+                    <Route path="projects/:projectId/chat" element={<ChatPage />} />
+                    <Route path="projects/:projectId/tasks" element={<NoticeBoardPage />} />
+                    <Route path="projects/:projectId/files" element={<FilesPage />} />
+                    <Route path="projects/:projectId/github" element={<GitHubPage />} />
+                  </Route>
+                </Route>
+
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </Suspense>
+          </BrowserRouter>
         </AuthProvider>
       </ToastProvider>
     </ThemeProvider>

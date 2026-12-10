@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Bell, BellRing, Check, CheckCheck } from 'lucide-react';
-import { apiFetch, getCachedApiData } from '../api/client';
+import { apiFetch, getCachedApiData, invalidateApiCache } from '../api/client';
 import { useToast } from '../contexts/ToastContext';
 import { useWS } from '../contexts/WebSocketContext';
 import { NotificationItem } from '../types';
-import { Badge, Button, EmptyState, SkeletonList } from '../components/ui/Primitives';
+import { Avatar, Badge, Button, EmptyState, SkeletonList } from '../components/ui/Primitives';
 
 export function NotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>(() =>
@@ -51,17 +51,31 @@ export function NotificationsPage() {
   }, [load, subscribe]);
 
   const markRead = async (id: string, link?: string | null) => {
+    const snapshot = items;
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
-    if (link) navigate(link);
-    await apiFetch(`/notifications/${id}/read`, { method: 'POST' });
-    window.dispatchEvent(new Event('devspace:notifications-changed'));
+    try {
+      await apiFetch(`/notifications/${id}/read`, { method: 'POST' });
+      invalidateApiCache('/notifications');
+      window.dispatchEvent(new Event('devspace:notifications-changed'));
+      if (link) navigate(link);
+    } catch (err: any) {
+      setItems(snapshot);
+      pushToast(err.message || 'Could not update notification', 'error');
+    }
   };
 
   const markAll = async () => {
+    const snapshot = items;
     setItems((prev) => prev.map((n) => ({ ...n, is_read: true })));
-    await apiFetch('/notifications/read-all', { method: 'POST' });
-    window.dispatchEvent(new Event('devspace:notifications-changed'));
-    pushToast('All notifications marked as read', 'success');
+    try {
+      await apiFetch('/notifications/read-all', { method: 'POST' });
+      invalidateApiCache('/notifications');
+      window.dispatchEvent(new Event('devspace:notifications-changed'));
+      pushToast('All notifications marked as read', 'success');
+    } catch (err: any) {
+      setItems(snapshot);
+      pushToast(err.message || 'Could not mark notifications as read', 'error');
+    }
   };
 
   const enableBrowserPush = async () => {
@@ -88,21 +102,49 @@ export function NotificationsPage() {
         n.is_read ? 'opacity-75' : 'bg-[var(--accent-soft)]/30'
       }`}
     >
-      <button
-        type="button"
-        onClick={() => markRead(n.id, n.link)}
-        className="text-left flex-1 min-w-0 cursor-pointer"
-      >
-        <div className="flex flex-wrap items-center gap-2 mb-1">
-          {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
-          <span className="text-sm font-semibold text-primary">{n.title}</span>
-          <Badge className="capitalize">{n.type.replace('_', ' ')}</Badge>
+      <div className="flex items-start gap-3 flex-1 min-w-0">
+        {n.actor && (
+          <Link
+            to={`/profile/${encodeURIComponent(n.actor.username)}`}
+            title={`View ${n.actor.full_name}'s profile`}
+            className="shrink-0 mt-0.5 hover:opacity-85 transition-opacity"
+          >
+            <Avatar
+              name={n.actor.full_name}
+              avatarUrl={n.actor.avatar_url}
+              size="sm"
+            />
+          </Link>
+        )}
+
+        <div className="flex-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => markRead(n.id, n.link)}
+            className="text-left w-full cursor-pointer"
+          >
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              {!n.is_read && <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />}
+              <span className="text-sm font-semibold text-primary">{n.title}</span>
+              <Badge className="capitalize">{n.type.replace('_', ' ')}</Badge>
+            </div>
+            <p className="text-xs text-secondary leading-relaxed">{n.body}</p>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2 mt-1 text-[10px] font-mono text-muted tabular-nums">
+            {n.actor && (
+              <Link
+                to={`/profile/${encodeURIComponent(n.actor.username)}`}
+                className="text-secondary hover:text-primary hover:underline"
+              >
+                @{n.actor.username}
+              </Link>
+            )}
+            {n.actor && <span>·</span>}
+            <span>{new Date(n.created_at).toLocaleString()}</span>
+          </div>
         </div>
-        <p className="text-xs text-secondary leading-relaxed">{n.body}</p>
-        <span className="text-[10px] font-mono text-muted mt-1 block tabular-nums">
-          {new Date(n.created_at).toLocaleString()}
-        </span>
-      </button>
+      </div>
 
       {!n.is_read && (
         <Button

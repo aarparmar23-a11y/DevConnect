@@ -15,9 +15,13 @@ class User(Base, UUIDMixin, TimestampMixin):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     avatar_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    cover_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     role_title: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    department: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    location: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     status_text: Mapped[Optional[str]] = mapped_column(String(140), nullable=True)
+    show_email: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     presence_status: Mapped[str] = mapped_column(String(20), default="online", nullable=False)  # online | away | busy | dnd | offline
     theme_preference: Mapped[str] = mapped_column(String(20), default="system", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

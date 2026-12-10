@@ -29,7 +29,11 @@ class UserSearchResultOut(BaseModel):
 
 
 class UserProfileOut(UserSummary):
+    cover_url: Optional[str] = None
     bio: Optional[str] = None
+    department: Optional[str] = None
+    location: Optional[str] = None
+    show_email: bool = False
     theme_preference: str = "system"
     is_active: bool = True
     created_at: datetime
@@ -39,11 +43,99 @@ class UserUpdateIn(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     username: Optional[str] = Field(default=None, min_length=2, max_length=64, pattern=r"^[a-zA-Z0-9_-]+$")
     avatar_url: Optional[str] = Field(default=None, max_length=500)
+    cover_url: Optional[str] = Field(default=None, max_length=500)
     bio: Optional[str] = Field(default=None, max_length=1000)
     role_title: Optional[str] = Field(default=None, max_length=100)
+    department: Optional[str] = Field(default=None, max_length=100)
+    location: Optional[str] = Field(default=None, max_length=120)
     status_text: Optional[str] = Field(default=None, max_length=140)
+    show_email: Optional[bool] = None
     presence_status: Optional[str] = Field(default=None, pattern=r"^(online|away|busy|dnd|offline|idle)$")
     theme_preference: Optional[str] = Field(default=None, pattern=r"^(system|dark|light)$")
+
+
+class ProfilePublicUserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    username: str
+    full_name: str
+    email: Optional[EmailStr] = None
+    avatar_url: Optional[str] = None
+    cover_url: Optional[str] = None
+    bio: Optional[str] = None
+    role_title: Optional[str] = None
+    department: Optional[str] = None
+    location: Optional[str] = None
+    status_text: Optional[str] = None
+    show_email: bool = False
+    presence_status: str = "online"
+    created_at: datetime
+
+
+class ProfileWorkspaceOut(BaseModel):
+    id: str
+    name: str
+    slug: str
+    description: Optional[str] = None
+    icon_color: str
+    role: str
+    joined_at: datetime
+
+
+class ProfileProjectOut(BaseModel):
+    id: str
+    workspace_id: str
+    workspace_name: str
+    name: str
+    key: str
+    description: Optional[str] = None
+    color: str
+    status: str
+    role_name: Optional[str] = None
+    role_color: Optional[str] = None
+    member_count: int = 0
+    task_count: int = 0
+    updated_at: datetime
+
+
+class ProfileTaskOut(BaseModel):
+    id: str
+    project_id: str
+    project_name: str
+    project_key: str
+    title: str
+    status: str
+    priority: str
+    due_date: Optional[datetime] = None
+    labels: List[str] = []
+    updated_at: datetime
+    created_at: datetime
+
+
+class ProfileStatsOut(BaseModel):
+    project_count: int = 0
+    task_count: int = 0
+    completed_task_count: int = 0
+    active_task_count: int = 0
+    activity_count: int = 0
+
+
+class UserProfileDetailOut(BaseModel):
+    user: ProfilePublicUserOut
+    is_self: bool = False
+    current_workspace: Optional[ProfileWorkspaceOut] = None
+    workspaces: List[ProfileWorkspaceOut] = []
+    projects: List[ProfileProjectOut] = []
+    tasks: List[ProfileTaskOut] = []
+    activities: List["ActivityLogOut"] = []
+    stats: ProfileStatsOut
+
+
+class UsernameAvailabilityOut(BaseModel):
+    username: str
+    available: bool
+    message: str
 
 
 class RegisterIn(BaseModel):
@@ -115,7 +207,9 @@ class WorkspaceOut(BaseModel):
 
 
 class WorkspaceInviteIn(BaseModel):
-    email: EmailStr
+    identifier: Optional[str] = Field(default=None, max_length=255)
+    username: Optional[str] = Field(default=None, max_length=64)
+    email: Optional[EmailStr] = None
     role: str = Field(default="member", pattern=r"^(admin|member)$")
 
 

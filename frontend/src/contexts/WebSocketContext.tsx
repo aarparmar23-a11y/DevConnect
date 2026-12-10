@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { apiFetch, getStoredAccessToken, getWsUrl } from '../api/client';
+import { apiFetch, getStoredAccessToken, getWsUrl, invalidateApiCache } from '../api/client';
 import { PresenceStatus, UserProfile } from '../types';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
@@ -40,18 +40,22 @@ export type WSEvent = {
 
 type Listener = (event: WSEvent) => void;
 
-interface WebSocketContextValue {
+interface WebSocketActionsValue {
   connected: boolean;
-  onlineUserIds: Set<string>;
-  presenceMap: Record<string, PresenceStatus>;
-  getUserPresence: (userId?: string | null, fallback?: string | null) => PresenceStatus;
-  updatePresence: (status: PresenceStatus) => Promise<void>;
   sendEvent: (payload: Record<string, unknown>) => void;
   joinRoom: (room: string) => void;
   leaveRoom: (room: string) => void;
   subscribe: (fn: Listener) => () => void;
 }
 
+interface WebSocketContextValue extends WebSocketActionsValue {
+  onlineUserIds: Set<string>;
+  presenceMap: Record<string, PresenceStatus>;
+  getUserPresence: (userId?: string | null, fallback?: string | null) => PresenceStatus;
+  updatePresence: (status: PresenceStatus) => Promise<void>;
+}
+
+const WebSocketActionsContext = createContext<WebSocketActionsValue | null>(null);
 const WebSocketContext = createContext<WebSocketContextValue | null>(null);
 
 function normalizePresence(raw?: string | null): PresenceStatus {
@@ -255,6 +259,7 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
             });
           }
           if (data.type === 'notification:new' && data.notification) {
+            invalidateApiCache('/notifications');
             const n = data.notification;
             if (n.actor_id !== user.id) {
               if (userStatusRef.current !== 'dnd') {
@@ -301,6 +306,17 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user?.id, pushToast]);
 
+  const actionsValue = useMemo<WebSocketActionsValue>(
+    () => ({
+      connected,
+      sendEvent,
+      joinRoom,
+      leaveRoom,
+      subscribe,
+    }),
+    [connected, sendEvent, joinRoom, leaveRoom, subscribe]
+  );
+
   const value = useMemo(
     () => ({
       connected,
@@ -327,10 +343,18 @@ export function WebSocketProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <WebSocketContext.Provider value={value}>
-      {children}
-    </WebSocketContext.Provider>
+    <WebSocketActionsContext.Provider value={actionsValue}>
+      <WebSocketContext.Provider value={value}>
+        {children}
+      </WebSocketContext.Provider>
+    </WebSocketActionsContext.Provider>
   );
+}
+
+export function useWSActions() {
+  const ctx = useContext(WebSocketActionsContext);
+  if (!ctx) throw new Error('useWSActions must be used inside WebSocketProvider');
+  return ctx;
 }
 
 export function useWS() {

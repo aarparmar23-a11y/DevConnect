@@ -163,7 +163,12 @@ def get_effective_project_context_batch(
 def get_effective_project_context(
     db: Session, project_id: str, user_id: str
 ) -> tuple[Project, WorkspaceMember, Optional[ProjectMember], ProjectRole, set[str]]:
-    project = db.get(Project, project_id)
+    project = (
+        db.query(Project)
+        .options(joinedload(Project.workspace))
+        .filter(Project.id == project_id)
+        .first()
+    )
     if not project:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
 
@@ -181,22 +186,28 @@ def get_effective_project_context(
             detail="You do not have access to this workspace",
         )
 
-    pm = (
-        db.query(ProjectMember)
-        .options(joinedload(ProjectMember.project_role).selectinload(ProjectRole.permissions))
-        .filter(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)
-        .first()
-    )
-    workspace = db.get(Workspace, project.workspace_id)
+    workspace = project.workspace
 
     # Workspace owner or project creator always retains full Owner permissions
     if (workspace and workspace.owner_id == user_id) or ws_member.role == "owner" or project.created_by_id == user_id:
+        pm = (
+            db.query(ProjectMember)
+            .options(joinedload(ProjectMember.project_role))
+            .filter(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)
+            .first()
+        )
         if pm and pm.project_role:
             return project, ws_member, pm, pm.project_role, set(_ALL_PERMISSION_SET)
         roles_by_slug = ensure_project_default_roles(db, project_id)
         owner_role = roles_by_slug["owner"]
         return project, ws_member, pm, owner_role, set(_ALL_PERMISSION_SET)
 
+    pm = (
+        db.query(ProjectMember)
+        .options(joinedload(ProjectMember.project_role).selectinload(ProjectRole.permissions))
+        .filter(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id)
+        .first()
+    )
     if pm is not None:
         role = resolve_member_role(db, project, pm)
         perm_map = get_role_permission_map(db, role)

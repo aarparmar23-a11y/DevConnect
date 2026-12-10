@@ -33,6 +33,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const activeWorkspace =
     workspaces.find((w) => w.id === activeWorkspaceId) || workspaces[0] || null;
+  const targetWorkspaceId = activeWorkspace?.id || activeWorkspaceId;
 
   const refreshWorkspaces = useCallback(async () => {
     if (!user || !getStoredAccessToken()) {
@@ -77,11 +78,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [user?.id, sessionVersion]);
 
   const refreshProjects = useCallback(async () => {
-    if (!user || !activeWorkspace || !getStoredAccessToken()) {
+    if (!user || !targetWorkspaceId || !getStoredAccessToken()) {
       setProjects([]);
       return;
     }
-    const path = `/workspaces/${activeWorkspace.id}/projects`;
+    const path = `/workspaces/${targetWorkspaceId}/projects`;
     const cached = getCachedApiData<Project[]>(path);
     if (cached) setProjects(cached);
     try {
@@ -90,14 +91,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore on auth invalidation
     }
-  }, [user?.id, activeWorkspace?.id, sessionVersion]);
+  }, [user?.id, targetWorkspaceId, sessionVersion]);
 
   const refreshMembers = useCallback(async () => {
-    if (!user || !activeWorkspace || !getStoredAccessToken()) {
+    if (!user || !targetWorkspaceId || !getStoredAccessToken()) {
       setMembers([]);
       return;
     }
-    const path = `/workspaces/${activeWorkspace.id}/members`;
+    const path = `/workspaces/${targetWorkspaceId}/members`;
     const cached = getCachedApiData<WorkspaceMember[]>(path);
     if (cached) setMembers(cached);
     try {
@@ -106,7 +107,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // ignore on auth invalidation
     }
-  }, [user?.id, activeWorkspace?.id, sessionVersion]);
+  }, [user?.id, targetWorkspaceId, sessionVersion]);
 
   useEffect(() => {
     refreshWorkspaces();
@@ -114,11 +115,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   }, [refreshWorkspaces, refreshInvites]);
 
   useEffect(() => {
-    if (activeWorkspace) {
+    if (targetWorkspaceId) {
       refreshProjects();
       refreshMembers();
     }
-  }, [activeWorkspace?.id, refreshProjects, refreshMembers]);
+  }, [targetWorkspaceId, refreshProjects, refreshMembers]);
+
+  useEffect(() => {
+    const onProfileUpdated = () => {
+      if (targetWorkspaceId) {
+        refreshMembers();
+      }
+    };
+    window.addEventListener('devspace:profile-updated', onProfileUpdated);
+    return () => window.removeEventListener('devspace:profile-updated', onProfileUpdated);
+  }, [targetWorkspaceId, refreshMembers]);
 
   const selectWorkspace = useCallback((workspaceId: string) => {
     setActiveWorkspaceId(workspaceId);

@@ -159,6 +159,7 @@ export function ProjectOverview() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteInput, setInviteInput] = useState('');
   const [searchResults, setSearchResults] = useState<UserSearchResult[]>([]);
+  const [searchingUsers, setSearchingUsers] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserSearchResult | null>(null);
   const [inviteRoleId, setInviteRoleId] = useState<string>('');
   const inviteRoleIdRef = useRef<string>('');
@@ -180,13 +181,16 @@ export function ProjectOverview() {
         setLoading(true);
       }
       try {
-        const [p, pm, rList, lList, act, ai] = await Promise.all([
-          apiFetch<Project>(`/projects/${projectId}`),
-          apiFetch<ProjectMember[]>(`/projects/${projectId}/members`),
-          apiFetch<ProjectRole[]>(`/projects/${projectId}/roles`).catch(() => [] as ProjectRole[]),
-          apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`),
-          apiFetch<ActivityLog[]>(`/projects/${projectId}/activity`),
-          apiFetch<AIStatus>('/ai/status').catch(() => null),
+        const [p, pm, rList, lList, act, ai, invList] = await Promise.all([
+          apiFetch<Project>(`/projects/${projectId}`, { fresh: quiet }),
+          apiFetch<ProjectMember[]>(`/projects/${projectId}/members`, { fresh: quiet }),
+          apiFetch<ProjectRole[]>(`/projects/${projectId}/roles`, { fresh: quiet }).catch(() => [] as ProjectRole[]),
+          apiFetch<TaskLabel[]>(`/projects/${projectId}/labels`, { fresh: quiet }),
+          apiFetch<ActivityLog[]>(`/projects/${projectId}/activity`, { fresh: quiet }),
+          apiFetch<AIStatus>('/ai/status', { cacheTtlMs: 120000 }).catch(() => null),
+          apiFetch<ProjectInvitation[]>(`/projects/${projectId}/invitations`, { fresh: quiet }).catch(
+            () => [] as ProjectInvitation[]
+          ),
         ]);
         setProject(p);
         setProjMembers(pm);
@@ -194,6 +198,7 @@ export function ProjectOverview() {
         setLabels(lList);
         setActivity(act);
         setAiStatus(ai);
+        setInvitations(invList);
         setEditName(p.name);
         setEditDesc(p.description || '');
         setEditReadme(p.readme || '');
@@ -208,12 +213,6 @@ export function ProjectOverview() {
           setRoleNameDraft(initial.name);
           setRoleColorDraft(initial.color);
           setRolePermsDraft(initial.permissions);
-        }
-
-        if (p.current_user_permissions?.includes('invite_members')) {
-          apiFetch<ProjectInvitation[]>(`/projects/${projectId}/invitations`)
-            .then(setInvitations)
-            .catch(() => {});
         }
       } catch (err: any) {
         if (!quiet) pushToast(err.message || 'Failed to load project', 'error');
@@ -273,16 +272,29 @@ export function ProjectOverview() {
     const term = inviteInput.trim();
     if (!term || (selectedUser && `@${selectedUser.username}` === term)) {
       setSearchResults([]);
+      setSearchingUsers(false);
       return;
     }
+    setSearchingUsers(true);
+    let cancelled = false;
     const timer = window.setTimeout(() => {
       apiFetch<UserSearchResult[]>(
         `/projects/${projectId}/invitations/search-users?q=${encodeURIComponent(term)}`
       )
-        .then(setSearchResults)
-        .catch(() => setSearchResults([]));
+        .then((res) => {
+          if (!cancelled) setSearchResults(res);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingUsers(false);
+        });
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [inviteInput, inviteOpen, projectId, canInviteMembers, selectedUser]);
 
   const selectRole = (role: ProjectRole) => {
@@ -713,7 +725,10 @@ export function ProjectOverview() {
 
                 return (
                   <div key={pm.id} className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                    <Link
+                      to={`/profile/${encodeURIComponent(pm.user.username)}`}
+                      className="flex items-center gap-2 min-w-0 group"
+                    >
                       <Avatar
                         name={pm.user.full_name}
                         avatarUrl={pm.user.avatar_url}
@@ -721,14 +736,14 @@ export function ProjectOverview() {
                         presence={getUserPresence(pm.user_id, pm.user.presence_status)}
                       />
                       <div className="min-w-0">
-                        <div className="text-xs font-medium text-primary truncate">
+                        <div className="text-xs font-medium text-primary group-hover:underline truncate">
                           {pm.user.full_name}
                         </div>
                         <div className="text-[11px] text-muted truncate">
                           @{pm.user.username}
                         </div>
                       </div>
-                    </div>
+                    </Link>
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {canAssignThis && roles.length > 0 ? (
@@ -816,14 +831,27 @@ export function ProjectOverview() {
                 label="Username or Email Address"
                 placeholder="Search @username, name, or type email address..."
                 value={inviteInput}
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="none"
+                spellCheck={false}
                 onChange={(e) => {
                   setInviteInput(e.target.value);
                   setSelectedUser(null);
                 }}
                 required={!selectedUser}
               />
-              {searchResults.length > 0 && (
-                <div className="mt-1 rounded-xl surface-elevated border border-[var(--border-strong)] shadow-xl divide-y divide-[var(--border-subtle)] max-h-56 overflow-y-auto">
+              {searchingUsers && inviteInput.trim() && !selectedUser && (
+                <div className="mt-1 px-3 py-2 text-xs text-muted rounded-xl border border-[var(--border-subtle)] surface-elevated">
+                  Searching users...
+                </div>
+              )}
+              {!searchingUsers && searchResults.length > 0 && (
+                <div
+                  role="listbox"
+                  aria-label="Matching users"
+                  className="mt-1 rounded-xl surface-elevated border border-[var(--border-strong)] shadow-xl divide-y divide-[var(--border-subtle)] max-h-56 overflow-y-auto"
+                >
                   {searchResults.map((u) => {
                     const alreadyMember = projMembers.some((m) => m.user_id === u.id);
                     const alreadyPending = invitations.some(
@@ -835,6 +863,8 @@ export function ProjectOverview() {
                       <button
                         key={u.id}
                         type="button"
+                        role="option"
+                        aria-selected={false}
                         disabled={blocked}
                         onClick={() => {
                           setSelectedUser(u);
@@ -874,6 +904,14 @@ export function ProjectOverview() {
                   })}
                 </div>
               )}
+              {!searchingUsers &&
+                inviteInput.trim().length > 0 &&
+                !selectedUser &&
+                searchResults.length === 0 && (
+                  <div className="mt-1 px-3 py-2 text-xs text-muted rounded-xl border border-[var(--border-subtle)] surface-elevated">
+                    No active user matched &ldquo;{inviteInput.trim()}&rdquo;. You can still send an email invitation if they haven&apos;t signed up yet.
+                  </div>
+                )}
             </div>
 
             {selectedUser && (

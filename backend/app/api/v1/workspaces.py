@@ -30,6 +30,7 @@ from app.schemas.core import (
     WorkspaceUpdateIn,
 )
 from app.services.activity import create_notification, record_activity
+from app.services.realtime import push_notification_ws
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -142,16 +143,28 @@ def my_pending_invitations(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    now = datetime.now(timezone.utc)
     invites = (
         db.query(WorkspaceInvitation)
         .options(joinedload(WorkspaceInvitation.workspace))
         .filter(
-            WorkspaceInvitation.email == current_user.email.lower(),
+            func.lower(WorkspaceInvitation.email) == current_user.email.lower(),
             WorkspaceInvitation.status == "pending",
         )
         .order_by(WorkspaceInvitation.created_at.desc())
         .all()
     )
+    active = []
+    expired_any = False
+    for inv in invites:
+        exp = inv.expires_at if inv.expires_at.tzinfo else inv.expires_at.replace(tzinfo=timezone.utc)
+        if exp < now:
+            inv.status = "expired"
+            expired_any = True
+        else:
+            active.append(inv)
+    if expired_any:
+        db.commit()
     return [
         WorkspaceInvitationOut(
             id=inv.id,
@@ -164,7 +177,7 @@ def my_pending_invitations(
             expires_at=inv.expires_at,
             created_at=inv.created_at,
         )
-        for inv in invites
+        for inv in active
     ]
 
 
@@ -415,9 +428,40 @@ def invite_member(
 ):
     require_workspace_admin(db, workspace_id, current_user.id)
     ws = get_workspace_or_404(db, workspace_id)
-    email = payload.email.lower().strip()
 
-    invited_user = db.query(User).filter(User.email == email).first()
+    raw_identifier = (
+        payload.identifier
+        or payload.username
+        or (str(payload.email) if payload.email else "")
+    ).strip()
+    if not raw_identifier:
+        raise HTTPException(status_code=400, detail="Provide a username or email address")
+
+    clean = raw_identifier.lstrip("@").strip()
+    invited_user = None
+    if "@" in clean and "." in clean.split("@", 1)[1]:
+        email = clean.lower()
+        invited_user = (
+            db.query(User)
+            .filter(func.lower(User.email) == email, User.is_active == True)  # noqa: E712
+            .first()
+        )
+    else:
+        invited_user = (
+            db.query(User)
+            .filter(func.lower(User.username) == clean.lower(), User.is_active == True)  # noqa: E712
+            .first()
+        )
+        if not invited_user:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No active user found with username '{clean}'",
+            )
+        email = invited_user.email.lower()
+
+    if email == current_user.email.lower() or (invited_user and invited_user.id == current_user.id):
+        raise HTTPException(status_code=400, detail="You cannot invite yourself")
+
     if invited_user:
         already_member = (
             db.query(WorkspaceMember)
@@ -430,17 +474,29 @@ def invite_member(
         if already_member:
             raise HTTPException(status_code=400, detail="User is already a member of this workspace")
 
-    existing_invite = (
+    now = datetime.now(timezone.utc)
+    existing_invites = (
         db.query(WorkspaceInvitation)
         .filter(
             WorkspaceInvitation.workspace_id == workspace_id,
-            WorkspaceInvitation.email == email,
+            func.lower(WorkspaceInvitation.email) == email,
             WorkspaceInvitation.status == "pending",
         )
-        .first()
+        .all()
     )
-    if existing_invite:
-        raise HTTPException(status_code=400, detail="A pending invitation already exists for this email")
+    for existing_invite in existing_invites:
+        exp = (
+            existing_invite.expires_at
+            if existing_invite.expires_at.tzinfo
+            else existing_invite.expires_at.replace(tzinfo=timezone.utc)
+        )
+        if exp < now:
+            existing_invite.status = "expired"
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="A pending invitation already exists for this user",
+            )
 
     inv = WorkspaceInvitation(
         workspace_id=workspace_id,
@@ -448,24 +504,27 @@ def invite_member(
         email=email,
         role=payload.role,
         token=secrets.token_urlsafe(24),
-        expires_at=datetime.now(timezone.utc) + timedelta(days=7),
+        expires_at=now + timedelta(days=7),
     )
     db.add(inv)
 
+    notif = None
     if invited_user:
-        create_notification(
+        notif = create_notification(
             db,
             user_id=invited_user.id,
             workspace_id=workspace_id,
             actor_id=current_user.id,
             type="invitation",
             title=f"Invitation to {ws.name}",
-            body=f"{current_user.full_name} invited you to join {ws.name} as {payload.role}.",
+            body=f"{current_user.full_name} (@{current_user.username}) invited you to join {ws.name} as {payload.role}.",
             link=f"/invite/{inv.token}",
         )
 
     db.commit()
     db.refresh(inv)
+    if notif:
+        push_notification_ws(notif, actor=current_user)
     return WorkspaceInvitationOut(
         id=inv.id,
         workspace_id=inv.workspace_id,
@@ -482,7 +541,7 @@ def invite_member(
 @router.get("/{workspace_id}/activity", response_model=List[ActivityLogOut])
 def workspace_activity(
     workspace_id: str,
-    limit: int = Query(default=40, ge=1, le=100),
+    limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),

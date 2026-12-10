@@ -21,10 +21,96 @@ export interface UserSearchResult {
 }
 
 export interface UserProfile extends UserSummary {
+  cover_url?: string | null;
   bio?: string | null;
+  department?: string | null;
+  location?: string | null;
+  show_email?: boolean;
   theme_preference: 'system' | 'dark' | 'light';
   is_active: boolean;
   created_at: string;
+}
+
+export interface ProfilePublicUser {
+  id: string;
+  username: string;
+  full_name: string;
+  email?: string | null;
+  avatar_url?: string | null;
+  cover_url?: string | null;
+  bio?: string | null;
+  role_title?: string | null;
+  department?: string | null;
+  location?: string | null;
+  status_text?: string | null;
+  show_email: boolean;
+  presence_status: PresenceStatus | 'idle';
+  created_at: string;
+}
+
+export interface ProfileWorkspace {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string | null;
+  icon_color: string;
+  role: 'owner' | 'admin' | 'member' | string;
+  joined_at: string;
+}
+
+export interface ProfileProject {
+  id: string;
+  workspace_id: string;
+  workspace_name: string;
+  name: string;
+  key: string;
+  description?: string | null;
+  color: string;
+  status: 'active' | 'archived' | string;
+  role_name?: string | null;
+  role_color?: string | null;
+  member_count: number;
+  task_count: number;
+  updated_at: string;
+}
+
+export interface ProfileTask {
+  id: string;
+  project_id: string;
+  project_name: string;
+  project_key: string;
+  title: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  due_date?: string | null;
+  labels: string[];
+  updated_at: string;
+  created_at: string;
+}
+
+export interface ProfileStats {
+  project_count: number;
+  task_count: number;
+  completed_task_count: number;
+  active_task_count: number;
+  activity_count: number;
+}
+
+export interface UserProfileDetail {
+  user: ProfilePublicUser;
+  is_self: boolean;
+  current_workspace?: ProfileWorkspace | null;
+  workspaces: ProfileWorkspace[];
+  projects: ProfileProject[];
+  tasks: ProfileTask[];
+  activities: ActivityLog[];
+  stats: ProfileStats;
+}
+
+export interface UsernameAvailability {
+  username: string;
+  available: boolean;
+  message: string;
 }
 
 export interface TokenPair {
@@ -157,8 +243,8 @@ export interface Channel {
 
 export interface DMThread {
   id: string;
-  workspace_id: string;
-  other_user: UserSummary;
+  workspace_id?: string | null;
+  other_user: UserSearchResult;
   created_at: string;
   unread_count: number;
   last_message_preview?: string | null;
@@ -180,7 +266,7 @@ export interface MessageAttachment {
 
 export interface Message {
   id: string;
-  workspace_id: string;
+  workspace_id?: string | null;
   channel_id?: string | null;
   dm_thread_id?: string | null;
   sender_id: string;
@@ -261,6 +347,7 @@ export interface TaskItem {
   reporter?: UserSummary | null;
   due_date?: string | null;
   labels: string[];
+  mentioned_user_ids?: string[];
   comment_count: number;
   created_at: string;
   updated_at: string;
@@ -272,6 +359,7 @@ export interface TaskComment {
   author_id?: string | null;
   author?: UserSummary | null;
   content: string;
+  mentioned_user_ids?: string[];
   created_at: string;
 }
 

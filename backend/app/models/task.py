@@ -24,6 +24,7 @@ class Task(Base, UUIDMixin, TimestampMixin):
     reporter_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     due_date: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     labels: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
+    mentioned_user_ids: Mapped[Optional[List[str]]] = mapped_column(JSON, default=list, nullable=True)
 
     project = relationship("Project", back_populates="tasks")
     assignee = relationship("User", foreign_keys=[assignee_id])
@@ -50,6 +51,7 @@ class TaskComment(Base, UUIDMixin, TimestampMixin):
     task_id: Mapped[str] = mapped_column(String(36), ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False, index=True)
     author_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    mentioned_user_ids: Mapped[Optional[List[str]]] = mapped_column(JSON, default=list, nullable=True)
 
     task = relationship("Task", back_populates="comments")
     author = relationship("User")

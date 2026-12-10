@@ -170,7 +170,7 @@ export function WorkspaceDashboard() {
         `/workspaces/${activeWorkspace.id}/invitations`,
         {
           method: 'POST',
-          body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+          body: JSON.stringify({ identifier: inviteEmail.trim(), role: inviteRole }),
         }
       );
       setCreatedToken(res.token);
@@ -466,9 +466,10 @@ export function WorkspaceDashboard() {
 
             <div className="p-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-0.5">
               {members.map((m) => (
-                <div
+                <Link
                   key={m.id}
-                  className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-elevated)]/60 transition-colors"
+                  to={`/profile/${encodeURIComponent(m.user.username)}`}
+                  className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg hover:bg-[var(--bg-elevated)]/60 transition-colors group"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Avatar
@@ -476,14 +477,19 @@ export function WorkspaceDashboard() {
                       avatarUrl={m.user.avatar_url}
                       size="xs"
                     />
-                    <span className="text-xs font-medium text-primary truncate">
-                      {m.user.full_name}
-                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-primary group-hover:underline truncate">
+                        {m.user.full_name}
+                      </div>
+                      <div className="text-[10px] font-mono text-muted truncate">
+                        @{m.user.username}
+                      </div>
+                    </div>
                   </div>
                   <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-muted shrink-0">
                     {m.role}
                   </span>
-                </div>
+                </Link>
               ))}
             </div>
           </section>
@@ -602,9 +608,13 @@ export function WorkspaceDashboard() {
       >
         <form onSubmit={handleInvite} className="space-y-4">
           <Input
-            label="Colleague Email"
-            type="email"
-            placeholder="dev@company.com"
+            label="Teammate Username or Email"
+            type="text"
+            placeholder="@username or dev@company.com"
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={inviteEmail}
             onChange={(e) => setInviteEmail(e.target.value)}
             required

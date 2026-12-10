@@ -12,6 +12,7 @@ export function NotificationBell() {
   );
   const { connected, subscribe } = useWS();
   const wasConnectedRef = useRef(connected);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
 
   const loadCount = useCallback(() => {
     apiFetch<{ count: number }>('/notifications/unread-count')
@@ -23,6 +24,11 @@ export function NotificationBell() {
     loadCount();
     const unsub = subscribe((ev) => {
       if (ev.type === 'notification:new') {
+        const nid = ev.notification?.id;
+        if (nid) {
+          if (seenNotifIdsRef.current.has(nid)) return;
+          seenNotifIdsRef.current.add(nid);
+        }
         if (!ev.notification || ev.notification.actor_id !== user?.id) {
           setUnread((prev) => prev + 1);
         }
